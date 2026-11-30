@@ -1,0 +1,13 @@
+/// The CI-CD pipeline reads this file to version the package with XDev.EasyVersion, and records each
+/// build in the release history under [Package Name]. Bump [Release Version] by hand (Major.Minor.Patch);
+/// EasyVersion adds the build number and the prerelease suffix (e.g. 0.0.1-alpha003).
+///
+/// 0.0.x while the package is proved in test runs; 1.0.0 once it is released from main with CI-CD.
+/// Bump rules after 1.0.0:
+///   major - generated code or the task's MSBuild properties change incompatibly
+///   minor - a new upstream XML snapshot or generator commit that changes output, or a new feature
+///   patch - fixes that leave generated output unchanged
+[Package Name]
+MavLink.Net.CodeGen
+[Release Version]
+0.0.1

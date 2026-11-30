@@ -474,7 +474,7 @@ public sealed class MavlinkGenerateTests : IDisposable
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
         {
-            if (File.Exists(Path.Combine(dir.FullName, "MavLink.Net.slnx")))
+            if (File.Exists(Path.Combine(dir.FullName, "MavLink.Net.CodeGen.slnx")))
             {
                 return dir.FullName;
             }

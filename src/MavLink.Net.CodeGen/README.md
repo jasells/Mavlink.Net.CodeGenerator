@@ -13,12 +13,29 @@ C# from your MAVLink dialect XML at build time.  You don't need this build tool 
   Windows. Set `MavlinkPython` to choose one. No Python packages are needed; if `lxml` is installed, the
   XML is also validated against the schema.
 
+## What this package bundles
+
+Each package version bundles one snapshot of the upstream MAVLink XML and one commit of the generator.
+Upstream `mavlink/mavlink` has published no release tags since `1.0.12` (2019), so **the commit is the
+version**. To generate another language from exactly the XML this package used, check out that commit.
+
+| Component | Package folder | Source | Commit | Date |
+|---|---|---|---|---|
+| MAVLink XML | `message_definitions/v1.0` | [mavlink/mavlink](https://github.com/mavlink/mavlink) | [`ecb6b2cb2e3cd6b257731709a6f7f643a847bde5`](https://github.com/mavlink/mavlink/commit/ecb6b2cb2e3cd6b257731709a6f7f643a847bde5) | 2026-11-26 |
+| Generator (C# path of pymavlink) | `tools/pymavlink` | [jasells/pymavlink](https://github.com/jasells/pymavlink), branch `mavlink-net/split-layout`, a fork of [ArduPilot/pymavlink](https://github.com/ArduPilot/pymavlink) | [`74f8e50d32ea75e0c87fcf076bd98fb16c8ceb26`](https://github.com/jasells/pymavlink/commit/74f8e50d32ea75e0c87fcf076bd98fb16c8ceb26) | 2026-11-28 |
+
+These are the repo's `external/mavlink` and `external/pymavlink` submodule commits; a test fails if the
+table and the submodules disagree. Generated code records the SHA-256 of every XML file it was generated
+from in `MavlinkBuildInfo.XmlHashes`, so a consumer can confirm which XML a dialect library was built
+against.
+
 ## Usage
 
 ```xml
 <ItemGroup>
   <PackageReference Include="MavLink.Net" Version="1.*" />
-  <PackageReference Include="MavLink.Net.CodeGen" Version="1.*" />
+  <!-- Pin an exact version: the generator and XML snapshot are part of what you commit. -->
+  <PackageReference Include="MavLink.Net.CodeGen" Version="0.0.1-alpha001" />
   <MavlinkDialect Include="message_definitions\acme.xml" Namespace="Acme.Mavlink" />
 </ItemGroup>
 ```

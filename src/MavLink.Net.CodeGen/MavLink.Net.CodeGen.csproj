@@ -1,16 +1,27 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <!-- Local-build placeholder. CI computes the real version from BuildInfo.txt with XDev.EasyVersion
+         and passes it as -p:Version=<computed>, overriding this. -->
+    <Version>0.0.1-local</Version>
+
     <!-- netstandard2.0: loads in Visual Studio's .NET Framework MSBuild as well as `dotnet build`. -->
     <TargetFramework>netstandard2.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>MavLink.Net.CodeGen</RootNamespace>
     <Description>MSBuild task that generates split-layout MavLink.Net C# from MAVLink dialect XML at build time. Generated code is committed and regenerated only when its inputs change. Requires Python 3 on machines that regenerate.</Description>
     <PackageTags>mavlink;codegen;msbuild;dialect</PackageTags>
+    <Authors>MavLink.Net contributors</Authors>
+    <RepositoryUrl>https://xdevapps.visualstudio.com/DefaultCollection/MavLink.Net/_git/CodeGenerator.Task</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
 
     <!-- The task DLL is MIT. The bundled pymavlink generator files (tools/pymavlink) are GPL-3.0-or-later;
          the task runs them as a separate process. See THIRD-PARTY-NOTICES.txt. -->
     <PackageLicenseExpression>MIT AND GPL-3.0-or-later</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon-128.png</PackageIcon>
 
     <!-- A build tool: consumers get PrivateAssets=all automatically, and nothing flows to their dependents. -->
     <DevelopmentDependency>true</DevelopmentDependency>
@@ -48,6 +59,7 @@
     <None Include="_._" Pack="true" PackagePath="lib\netstandard2.0" Visible="false" />
     <None Include="README.md" Pack="true" PackagePath="" />
     <None Include="THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="" />
+    <None Include="..\icon-128.png" Pack="true" PackagePath="" Visible="false" />
 
     <!-- The C#-path generator, from the pinned submodule. The package version is the generator pin. -->
     <None Include="$(_PymavlinkSource)__init__.py" Pack="true" PackagePath="tools\pymavlink" Visible="false" />

@@ -1,12 +1,15 @@
 <#
 .SYNOPSIS
-    Regenerates the golden test vectors in tests/vectors from the pinned pymavlink and mavlink submodules.
+    Regenerates the golden test vectors in vectors/ from the pinned pymavlink and mavlink submodules.
 
 .DESCRIPTION
-    Runs pymavlink's tools/mavgen_vectors.py (external/pymavlink) over every dialect XML this repo
-    generates C# for, writing tests/vectors/<dialect>.v2.json. The vectors are committed; tests need no
-    Python. Run this when the XML pin or the generator changes: each vector file records the XML hash,
-    and a test fails while it no longer matches the hash in the generated code's MavlinkBuildInfo.
+    Runs pymavlink's tools/mavgen_vectors.py (external/pymavlink) over the dialect XML files below,
+    writing vectors/<dialect>.v2.json. The vectors are committed, and are to ship in the package so
+    consumers test against vectors made from exactly the XML the package bundles. Run this when the XML
+    pin or the generator changes: each vector file records the XML hash, and a consumer's test fails
+    while it no longer matches the hash in its generated code's MavlinkBuildInfo.
+
+    TODO (next step): cover every bundled XML file and pack vectors/ into the package.
 
     Needs Python 3 (no packages). Finds it the same way MavLink.Net.CodeGen does, or pass -Python.
 #>
@@ -18,9 +21,10 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $definitions = Join-Path $repo 'external\mavlink\message_definitions\v1.0'
-$output = Join-Path $repo 'tests\vectors'
+$output = Join-Path $repo 'vectors'
+New-Item -ItemType Directory -Force $output | Out-Null
 
-# Every dialect generated in this repo: core (minimal, standard, common), Development, ArduPilot.
+# The dialects MavLink.Net's packages generate: core (minimal, standard, common), Development, ArduPilot.
 $dialects = 'minimal', 'standard', 'common', 'development',
             'ardupilotmega', 'uAvionix', 'icarous', 'loweheiser', 'cubepilot', 'csAirLink'
 

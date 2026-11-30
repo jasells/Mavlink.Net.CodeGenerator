@@ -1,0 +1,18 @@
+<Solution>
+  <Folder Name="/Solution Items/">
+    <File Path=".gitattributes" />
+    <File Path=".gitignore" />
+    <File Path=".gitmodules" />
+    <File Path="BuildInfo.txt" />
+    <File Path="README.md" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/MavLink.Net.CodeGen/MavLink.Net.CodeGen.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/MavLink.Net.CodeGen.Tests/MavLink.Net.CodeGen.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <File Path="tools/Generate-Vectors.ps1" />
+  </Folder>
+</Solution>
