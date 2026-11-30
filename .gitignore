@@ -44,6 +44,8 @@ dlldata.c
 project.lock.json
 project.fragment.lock.json
 artifacts/
+# Packages from GeneratePackageOnBuild (MavLink.Net.CodeGen.csproj)
+/nupkg/
 
 *_i.c
 *_p.c

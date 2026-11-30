@@ -22,12 +22,13 @@ is also the package's README. It lists the exact upstream commits each version b
 
 ```powershell
 git clone --recurse-submodules <repo url>
+dotnet build MavLink.Net.CodeGen.slnx      # also packs, into nupkg/
 dotnet test --solution MavLink.Net.CodeGen.slnx
-dotnet pack src/MavLink.Net.CodeGen -o artifacts
 ```
 
-The package is packed from the submodules' checked-out commits, so `git submodule update --init` must
-have run. Python 3 is needed only for the tests that run the generator.
+Every build packs the package into `nupkg/` at the repo root (git-ignored), so it can be used straight
+away as a local folder feed. The package is packed from the submodules' checked-out commits, so
+`git submodule update --init` must have run. Python 3 is needed only for the tests that run the generator.
 
 ## Versioning
 

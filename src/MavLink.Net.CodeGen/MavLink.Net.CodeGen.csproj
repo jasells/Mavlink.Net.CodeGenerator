@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <!-- Local-build placeholder. CI computes the real version from BuildInfo.txt with XDev.EasyVersion
@@ -26,6 +26,11 @@
     <!-- A build tool: consumers get PrivateAssets=all automatically, and nothing flows to their dependents. -->
     <DevelopmentDependency>true</DevelopmentDependency>
     <IsPackable>true</IsPackable>
+
+    <!-- Every build also packs, into nupkg/ at the repo root (git-ignored), so a local folder feed always
+         has the latest package to test against. `dotnet pack` still works and writes to the same place. -->
+    <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
+    <PackageOutputPath>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..', 'nupkg'))</PackageOutputPath>
 
     <!-- Tasks go to tasks/, not lib/; lib/netstandard2.0/_._ tells NuGet which frameworks are supported. -->
     <BuildOutputTargetFolder>tasks</BuildOutputTargetFolder>
