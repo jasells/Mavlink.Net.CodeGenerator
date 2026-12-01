@@ -21,7 +21,7 @@
          the task runs them as a separate process. See THIRD-PARTY-NOTICES.txt. -->
     <PackageLicenseExpression>MIT AND GPL-3.0-or-later</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageIcon>icon-128-dark.png</PackageIcon>
+    <PackageIcon>icon.png</PackageIcon>
 
     <!-- A build tool: consumers get PrivateAssets=all automatically, and nothing flows to their dependents. -->
     <DevelopmentDependency>true</DevelopmentDependency>
@@ -64,7 +64,7 @@
     <None Include="_._" Pack="true" PackagePath="lib\netstandard2.0" Visible="false" />
     <None Include="README.md" Pack="true" PackagePath="" />
     <None Include="THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="" />
-    <None Include="..\icon-128-dark.png" Pack="true" PackagePath="" Visible="false" />
+    <None Include="..\icon.png" Pack="true" PackagePath="" Visible="false" />
 
     <!-- The C#-path generator, from the pinned submodule. The package version is the generator pin. -->
     <None Include="$(_PymavlinkSource)__init__.py" Pack="true" PackagePath="tools\pymavlink" Visible="false" />
