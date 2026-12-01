@@ -36,10 +36,21 @@ against.
 <ItemGroup>
   <PackageReference Include="MavLink.Net" Version="1.*" />
   <!-- Pin an exact version: the generator and XML snapshot are part of what you commit. -->
-  <PackageReference Include="MavLink.Net.CodeGen" Version="0.0.1-alpha001" />
+  <PackageReference Include="MavLink.Net.CodeGen" Version="0.0.1-alpha001">
+    <PrivateAssets>all</PrivateAssets>
+    <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+  </PackageReference>
   <MavlinkDialect Include="message_definitions\acme.xml" Namespace="Acme.Mavlink" />
 </ItemGroup>
 ```
+
+MavLink.Net.CodeGen is a *development dependency*, so `dotnet add package MavLink.Net.CodeGen` and Visual
+Studio write the two inner lines for you:
+
+- `PrivateAssets=all` keeps the build tool out of your own package's dependencies: anyone using a dialect
+  library built with it gets the generated code, not the generator.
+- `IncludeAssets` must keep `build`: that is what brings in the task (the `MavlinkDialect` item and the
+  generation step). Without it, nothing is generated.
 
 `acme.xml` can `<include>common.xml</include>`. Upstream definitions are bundled and searched after the
 file's own folder. Build once, then commit everything under `Generated\`: the manifest
@@ -117,15 +128,84 @@ Each file records the SHA-256 of its XML (the same value `MavlinkBuildInfo.XmlHa
 pymavlink commit that produced it (the one in the table above). Vectors need only Python 3's standard
 library, and are MAVLink 2 only: a dialect with `WireProtocol="1.0"` can't have them.
 
-**Testing against them.** For each vector a test should (1) decode `frame` and compare every field with
-`fields`, and (2) encode `fields` and compare the bytes with `frame` exactly; and check once per file that
-`xmlHash` equals the generated code's `MavlinkBuildInfo.XmlHashes[xmlFile]`, so vectors and code are known
-to come from the same XML. The value rules: 64-bit integers are decimal strings, `char[N]` fields are hex
-strings of exactly N bytes, other arrays are lists, floats are exact float32 values. MavLink.Net's own
-test helpers (`GoldenVectors`, `DialectConformance` in the
+### Testing against them
+
+A vector file holds, per message and case, the field values (`fields`) and pymavlink's frame (`frame`, hex).
+Value rules: 64-bit integers are decimal strings, `char[N]` fields are hex strings of exactly N bytes,
+other arrays are lists, enum fields are numbers, floats are exact float32 values.
+
+A test for a message decodes pymavlink's frame, checks the fields, and encodes it again: the bytes must be
+pymavlink's exactly, MAVLink 2 payload truncation included. A second test checks the vectors and the code
+came from the same XML. First, copy the vectors next to the test assembly, in the test project:
+
+```xml
+<ItemGroup>
+  <None Include="..\..\tests\vectors\*.v2.json" Link="vectors\%(Filename)%(Extension)"
+        CopyToOutputDirectory="PreserveNewest" />
+</ItemGroup>
+```
+
+Then, with xUnit (any test framework works the same way):
+
+```csharp
+using System.Text.Json;
+using Acme.Mavlink;
+using MavLink.Net;
+
+public class AcmeVectorTests
+{
+    static AcmeVectorTests() => MavlinkRegistry.RegisterDialect(AcmeDialect.Instance);
+
+    private static readonly JsonElement Vectors = JsonDocument.Parse(
+        File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "vectors", "acme.v2.json"))).RootElement;
+
+    private static JsonElement Vector(string name, string @case)
+        => Vectors.GetProperty("vectors").EnumerateArray()
+                  .Single(v => v.GetProperty("name").GetString() == name && v.GetProperty("case").GetString() == @case);
+
+    [Theory]
+    [InlineData("zeros")]
+    [InlineData("max")]
+    [InlineData("random")]
+    [InlineData("trailing")]
+    public void AcmeStatus_MatchesPymavlink(string @case)
+    {
+        var vector = Vector("ACME_STATUS", @case);
+        byte[] expected = Convert.FromHexString(vector.GetProperty("frame").GetString()!);
+        var fields = vector.GetProperty("fields");
+
+        // Decode: pymavlink's frame must read (CRC_EXTRA and lengths agree), with the same field values.
+        Assert.Equal(MavlinkFrameStatus.Ok,
+                     MavlinkFrameReader.TryRead(expected, null, DateTime.UtcNow, out var frame, out _));
+        var payload = frame.Payload<mavlink_acme_status_t>();
+        Assert.Equal(fields.GetProperty("frame").GetByte(), (byte)payload.frame);              // enum field
+        Assert.Equal(Convert.FromHexString(fields.GetProperty("label").GetString()!),          // char[8] field
+                     payload.label_span.ToArray());
+
+        // Encode: our frame must be pymavlink's, byte for byte.
+        var buffer = new byte[MavlinkFrameWriter.MaxFrameLength];
+        Assert.True(MavlinkFrameWriter.TryWrite(in payload, buffer, frame.SystemId, frame.ComponentId,
+                                                frame.Sequence, out int written));
+        Assert.Equal(expected, buffer[..written]);
+    }
+
+    [Fact]
+    public void Vectors_AreFromTheSameXmlAsTheCode()
+    {
+        // MavlinkBuildInfo is generated (internal) in the dialect project's root namespace.
+        var hashes = (IReadOnlyDictionary<string, string>)typeof(AcmeDialect).Assembly
+            .GetType("Acme.Mavlink.MavlinkBuildInfo")!.GetField("XmlHashes")!.GetValue(null)!;
+
+        Assert.Equal(hashes[Vectors.GetProperty("xmlFile").GetString()!], Vectors.GetProperty("xmlHash").GetString());
+    }
+}
+```
+
+Add a theory like the first for each message. MavLink.Net's own test helpers (`GoldenVectors`,
+`DialectConformance` in the
 [MavLink.Net repo](https://xdevapps.visualstudio.com/DefaultCollection/MavLink.Net/_git/MavLink.Net)'s
-`tests/MavLink.Net.TestKit`) implement these checks; MavLink.Net tests its core, PX4 and ArduPilot
-dialects with them.
+`tests/MavLink.Net.TestKit`) do the same for every message of a dialect at once, by reflection; MavLink.Net
+tests its core, PX4 and ArduPilot dialects with them.
 
 ### `MavlinkDialect` metadata
 
