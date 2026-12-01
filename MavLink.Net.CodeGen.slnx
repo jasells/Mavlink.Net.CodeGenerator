@@ -14,5 +14,6 @@
   </Folder>
   <Folder Name="/tools/">
     <File Path="tools/Generate-Vectors.ps1" />
+    <File Path="tools/Update-Submodules.ps1" />
   </Folder>
 </Solution>
