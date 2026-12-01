@@ -15,21 +15,26 @@ public sealed class MavlinkGenerateTests : IDisposable
     private static readonly string UpstreamXml = Path.Combine(RepoRoot, "external", "mavlink", "message_definitions", "v1.0");
     private static readonly bool HasPython = Python.Find(null) is not null;
 
-    // The generator as the package ships it: only MavlinkGenerate.GeneratorFiles, copied out of the
-    // submodule. A file the C# path imports but the list misses fails here, not in a consumer's build.
+    // The generator as the package ships it: only MavlinkGenerate.GeneratorFiles and VectorGeneratorFiles,
+    // copied out of the submodule, plus the COMMIT file packing writes. A file the generator imports but
+    // the lists miss fails here, not in a consumer's build.
     private static readonly string GeneratorPath = BundleGenerator();
+
+    // What the test bundle's COMMIT file says, so tests can check it reaches the vector files.
+    private const string BundledCommit = "0123456789abcdef0123456789abcdef01234567";
 
     private static string BundleGenerator()
     {
         string bundle = Path.Combine(Path.GetTempPath(), "mavlink-codegen-tests", "bundle-" + Guid.NewGuid().ToString("N"));
 
-        foreach (string file in MavlinkGenerate.GeneratorFiles)
+        foreach (string file in MavlinkGenerate.GeneratorFiles.Concat(MavlinkGenerate.VectorGeneratorFiles))
         {
             string target = Path.Combine(bundle, file);
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             File.Copy(Path.Combine(RepoRoot, "external", file), target);
         }
 
+        File.WriteAllText(Path.Combine(bundle, MavlinkGenerate.CommitFile), BundledCommit + "\n");
         return bundle;
     }
 
@@ -84,6 +89,7 @@ public sealed class MavlinkGenerateTests : IDisposable
             BuildEngine = engine,
             Dialects = [item],
             GeneratedDirectory = Path.Combine(_root, "Generated"),
+            ProjectDirectory = _root,
             IntermediateDirectory = Path.Combine(_root, "obj"),
             GeneratorPath = GeneratorPath,
             IncludePaths = [UpstreamXml],
@@ -202,6 +208,409 @@ public sealed class MavlinkGenerateTests : IDisposable
         var error = engine.Errors.ShouldHaveSingleItem();
         error.Code.ShouldBe("MAVGEN010");
         error.Message.ShouldNotBeNull().ShouldContain("MavlinkForceRegenerate", customMessage: "nothing changed, so the error names the real reason");
+    }
+
+    // ---- golden vectors (MavlinkGenerateVectors / MavlinkVectorsDir) -----------------------------------
+
+    // Relative to the project folder (_root), as a user would write it: outside the generated folder.
+    private const string VectorsFolder = "tests/vectors";
+
+    private string Vectors(string dialect) => Path.Combine(_root, "tests", "vectors", dialect + ".v2.json");
+
+    private static void EnableVectors(MavlinkGenerate task, string folder = VectorsFolder)
+    {
+        task.GenerateVectors = true;
+        task.VectorsDirectory = folder;
+    }
+
+    private static System.Text.Json.JsonElement ReadJson(string path)
+        => System.Text.Json.JsonDocument.Parse(File.ReadAllText(path)).RootElement;
+
+    /// <summary>
+    /// With vectors on, <c>acme.v2.json</c> is written to the chosen folder -- not beside the code -- from
+    /// the same XML, recorded in the manifest like any output, and never handed to the compiler.
+    /// </summary>
+    [Fact]
+    public void Vectors_WhenOn_GoToTheirFolder_TrackedButNotCompiled()
+    {
+        Assert.SkipUnless(HasPython, "Python 3 not found.");
+        string dialect = WriteDialect();
+        var (task, engine) = CreateTask(dialect);
+        EnableVectors(task);
+
+        task.Execute().ShouldBeTrue(engine.Summary);
+
+        var vectors = ReadJson(Vectors("acme"));
+        vectors.GetProperty("dialect").GetString().ShouldBe("acme");
+        vectors.GetProperty("xmlFile").GetString().ShouldBe("acme.xml");
+        vectors.GetProperty("xmlHash").GetString().ShouldBe(BuildInfo.HashText(dialect), "the hash MavlinkBuildInfo.XmlHashes records");
+        vectors.GetProperty("pymavlink").GetString().ShouldBe(BundledCommit, "the commit recorded at pack time, not git's guess");
+        var cases = vectors.GetProperty("vectors").EnumerateArray().ToList();
+        cases.Count.ShouldBe(4, "ACME_STATUS, four cases");
+        cases.ShouldAllBe(v => v.GetProperty("name").GetString() == "ACME_STATUS");
+
+        Directory.GetFiles(GeneratedDir, "*.json", SearchOption.AllDirectories).ShouldBeEmpty("nothing is written beside the code");
+        File.ReadAllText(Generated("MavlinkBuildInfo.g.cs")).ShouldContain("// output: ../tests/vectors/acme.v2.json");
+        task.GeneratedFiles.Select(f => f.ItemSpec).ShouldNotContain(f => f.EndsWith(".json"), "vectors are not compiled");
+        File.ReadAllBytes(Vectors("acme")).ShouldNotContain((byte)'\r', "LF on every OS, like the code");
+    }
+
+    /// <summary>An up-to-date build with the vectors present does nothing, and needs no Python.</summary>
+    [Fact]
+    public void Vectors_SecondRun_IsUpToDate()
+    {
+        Assert.SkipUnless(HasPython, "Python 3 not found.");
+        string dialect = WriteDialect();
+        var (first, _) = CreateTask(dialect);
+        EnableVectors(first);
+        first.Execute().ShouldBeTrue();
+        var written = File.GetLastWriteTimeUtc(Vectors("acme"));
+
+        var (again, engine) = CreateTask(dialect, python: Path.Combine(_root, "no-such-python.exe"));
+        EnableVectors(again);
+        again.Execute().ShouldBeTrue(engine.Summary);
+
+        again.Regenerated.ShouldBeFalse();
+        File.GetLastWriteTimeUtc(Vectors("acme")).ShouldBe(written);
+    }
+
+    /// <summary>On without a folder is an error, and nothing is generated: never a surprise location.</summary>
+    [Fact]
+    public void Vectors_OnWithoutAFolder_IsAnError()
+    {
+        var (task, engine) = CreateTask(WriteDialect());
+        task.GenerateVectors = true;
+
+        task.Execute().ShouldBeFalse();
+
+        var error = engine.Errors.ShouldHaveSingleItem();
+        error.Code.ShouldBe("MAVGEN025");
+        error.Message.ShouldNotBeNull().ShouldContain("VectorsDir");
+        error.Message.ShouldContain("MavlinkVectorsDir");
+        Directory.Exists(GeneratedDir).ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// Off by default, and a project that leaves it off keeps exactly the inputs hash it had: shipping the
+    /// feature must not make every consumer regenerate. A folder set without vectors on changes nothing.
+    /// </summary>
+    [Fact]
+    public void Vectors_OffByDefault_DoNotChangeTheInputsHash()
+    {
+        Assert.SkipUnless(HasPython, "Python 3 not found.");
+        string dialect = WriteDialect();
+        CreateTask(dialect).Task.Execute().ShouldBeTrue();
+        string manifest = File.ReadAllText(Generated("MavlinkBuildInfo.g.cs"));
+
+        var (again, engine) = CreateTask(dialect, python: Path.Combine(_root, "no-such-python.exe"));
+        again.VectorsDirectory = VectorsFolder;
+        again.Dialects[0].SetMetadata("GenerateVectors", "false");
+        again.Execute().ShouldBeTrue(engine.Summary);
+
+        again.Regenerated.ShouldBeFalse();
+        File.ReadAllText(Generated("MavlinkBuildInfo.g.cs")).ShouldBe(manifest);
+        File.Exists(Vectors("acme")).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(true, "false", false)]
+    [InlineData(false, "true", true)]
+    [InlineData(false, "TRUE", true)]
+    public void Vectors_DialectMetadata_OverridesTheProperty(bool property, string metadata, bool expected)
+    {
+        Assert.SkipUnless(HasPython, "Python 3 not found.");
+        var (task, engine) = CreateTask(WriteDialect());
+        task.GenerateVectors = property;
+        task.VectorsDirectory = VectorsFolder;
+        task.Dialects[0].SetMetadata("GenerateVectors", metadata);
+
+        task.Execute().ShouldBeTrue(engine.Summary);
+
+        File.Exists(Vectors("acme")).ShouldBe(expected);
+    }
+
+    /// <summary>
+    /// The item's VectorsDir wins over MavlinkVectorsDir, and resolves against the project folder -- the
+    /// documented form: one XML file with its options on it.
+    /// </summary>
+    [Fact]
+    public void Vectors_ItemFolder_OverridesThePropertyFolder_RelativeToTheProject()
+    {
+        Assert.SkipUnless(HasPython, "Python 3 not found.");
+        var (task, engine) = CreateTask(WriteDialect());
+        task.VectorsDirectory = "property-folder";
+        task.Dialects[0].SetMetadata("GenerateVectors", "true");
+        task.Dialects[0].SetMetadata("VectorsDir", @"item-folder\nested\");
+
+        task.Execute().ShouldBeTrue(engine.Summary);
+
+        File.Exists(Path.Combine(_root, "item-folder", "nested", "acme.v2.json")).ShouldBeTrue();
+        Directory.Exists(Path.Combine(_root, "property-folder")).ShouldBeFalse();
+    }
+
+    /// <summary>Turning vectors on regenerates once; turning them off removes the file but keeps the folder.</summary>
+    [Fact]
+    public void Vectors_Toggling_RegeneratesAndCleansUp_ButKeepsTheFolder()
+    {
+        Assert.SkipUnless(HasPython, "Python 3 not found.");
+        string dialect = WriteDialect();
+        CreateTask(dialect).Task.Execute().ShouldBeTrue();
+
+        var (on, onEngine) = CreateTask(dialect);
+        EnableVectors(on);
+        on.Execute().ShouldBeTrue(onEngine.Summary);
+        on.Regenerated.ShouldBeTrue("the setting is an input");
+        File.Exists(Vectors("acme")).ShouldBeTrue();
+        File.WriteAllText(Path.Combine(_root, "tests", "vectors", "README.md"), "mine");
+
+        var (off, offEngine) = CreateTask(dialect);
+        off.Execute().ShouldBeTrue(offEngine.Summary);
+        off.Regenerated.ShouldBeTrue();
+        File.Exists(Vectors("acme")).ShouldBeFalse("a vector file no longer produced is removed like any stale output");
+        File.Exists(Path.Combine(_root, "tests", "vectors", "README.md")).ShouldBeTrue("other files in the folder are left alone");
+        File.Exists(Generated(AcmeMessage)).ShouldBeTrue("the code is untouched");
+    }
+
+    /// <summary>
+    /// A vectors folder is the user's: emptied of the task's last file, it is still kept (unlike folders
+    /// inside Generated/, which the task owns).
+    /// </summary>
+    [Fact]
+    public void Vectors_EmptiedFolder_IsKept()
+    {
+        Assert.SkipUnless(HasPython, "Python 3 not found.");
+        string dialect = WriteDialect();
+        var (on, _) = CreateTask(dialect);
+        EnableVectors(on);
+        on.Execute().ShouldBeTrue();
+
+        CreateTask(dialect).Task.Execute().ShouldBeTrue();
+
+        File.Exists(Vectors("acme")).ShouldBeFalse();
+        Directory.Exists(Path.Combine(_root, "tests", "vectors")).ShouldBeTrue();
+    }
+
+    /// <summary>Moving the folder regenerates: the vectors are written to the new one and removed from the old.</summary>
+    [Fact]
+    public void Vectors_ChangingTheFolder_MovesThem()
+    {
+        Assert.SkipUnless(HasPython, "Python 3 not found.");
+        string dialect = WriteDialect();
+        var (first, _) = CreateTask(dialect);
+        EnableVectors(first);
+        first.Execute().ShouldBeTrue();
+
+        var (moved, engine) = CreateTask(dialect);
+        EnableVectors(moved, "other/vectors");
+        moved.Execute().ShouldBeTrue(engine.Summary);
+
+        moved.Regenerated.ShouldBeTrue("the folder is an input");
+        File.Exists(Path.Combine(_root, "other", "vectors", "acme.v2.json")).ShouldBeTrue();
+        File.Exists(Vectors("acme")).ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// With vectors already on for one dialect, turning them on for a second still regenerates: the
+    /// setting is an input per dialect, not just "vectors are on somewhere". Both share the folder.
+    /// </summary>
+    [Fact]
+    public void Vectors_TurningOnForASecondDialect_Regenerates()
+    {
+        Assert.SkipUnless(HasPython, "Python 3 not found.");
+        string acme = WriteDialect();
+        string beta = WriteDialect("beta.xml", AcmeXml.Replace("42777", "42787").Replace("42778", "42788").Replace("ACME_", "BETA_"));
+
+        MavlinkGenerate Task(string betaVectors)
+        {
+            var (task, _) = CreateTask(acme);
+            task.VectorsDirectory = VectorsFolder;
+            var acmeItem = new TaskItem(acme);
+            acmeItem.SetMetadata("Namespace", "Acme.Mavlink");
+            acmeItem.SetMetadata("GenerateVectors", "true");
+            var betaItem = new TaskItem(beta);
+            betaItem.SetMetadata("Namespace", "Beta.Mavlink");
+            betaItem.SetMetadata("GenerateVectors", betaVectors);
+            task.Dialects = [acmeItem, betaItem];
+            return task;
+        }
+
+        Task("false").Execute().ShouldBeTrue();
+        File.Exists(Vectors("beta")).ShouldBeFalse();
+
+        var second = Task("true");
+        second.Execute().ShouldBeTrue();
+
+        second.Regenerated.ShouldBeTrue("beta's setting changed, so the inputs changed");
+        File.Exists(Vectors("acme")).ShouldBeTrue();
+        File.Exists(Vectors("beta")).ShouldBeTrue();
+    }
+
+    /// <summary>A deleted vector file is missing output, so the next build puts it back.</summary>
+    [Fact]
+    public void Vectors_Missing_AreRegenerated()
+    {
+        Assert.SkipUnless(HasPython, "Python 3 not found.");
+        string dialect = WriteDialect();
+        var (first, _) = CreateTask(dialect);
+        EnableVectors(first);
+        first.Execute().ShouldBeTrue();
+        File.Delete(Vectors("acme"));
+
+        var (again, engine) = CreateTask(dialect);
+        EnableVectors(again);
+        again.Execute().ShouldBeTrue(engine.Summary);
+
+        again.Regenerated.ShouldBeTrue();
+        File.Exists(Vectors("acme")).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Vectors_ForcedRegeneration_ReproducesThemByteForByte()
+    {
+        Assert.SkipUnless(HasPython, "Python 3 not found.");
+        string dialect = WriteDialect();
+        var (first, _) = CreateTask(dialect);
+        EnableVectors(first);
+        first.Execute().ShouldBeTrue();
+        byte[] before = File.ReadAllBytes(Vectors("acme"));
+
+        var (forced, engine) = CreateTask(dialect);
+        EnableVectors(forced);
+        forced.Force = true;
+        forced.Execute().ShouldBeTrue(engine.Summary);
+
+        forced.Regenerated.ShouldBeTrue();
+        File.ReadAllBytes(Vectors("acme")).ShouldBe(before);
+    }
+
+    /// <summary>
+    /// The task stages XML with &lt;include&gt; paths rewritten to bare names, so a dialect that includes
+    /// by relative path stages to different text. The vectors must still record the ORIGINAL file's hash,
+    /// or a consumer's staleness check against MavlinkBuildInfo.XmlHashes would always fail.
+    /// </summary>
+    [Fact]
+    public void Vectors_RecordTheOriginalXmlHash_WhenStagingRewroteIncludes()
+    {
+        Assert.SkipUnless(HasPython, "Python 3 not found.");
+        string upstream = Path.Combine(_root, "upstream");
+        Directory.CreateDirectory(upstream);
+        foreach (string file in (string[])["common.xml", "standard.xml", "minimal.xml"])
+        {
+            File.Copy(Path.Combine(UpstreamXml, file), Path.Combine(upstream, file));
+        }
+
+        string dialect = WriteDialect(xml: AcmeXml.Replace("<include>common.xml</include>", "<include>../upstream/common.xml</include>"));
+        var (task, engine) = CreateTask(dialect);
+        task.IncludePaths = [];
+        EnableVectors(task);
+
+        task.Execute().ShouldBeTrue(engine.Summary);
+
+        string original = BuildInfo.HashText(dialect);
+        string staged = BuildInfo.HashText(Path.Combine(_root, "obj", "mavgen", "0", "xml", "acme.xml"));
+        staged.ShouldNotBe(original, "precondition: staging rewrote the include");
+        ReadJson(Vectors("acme")).GetProperty("xmlHash").GetString().ShouldBe(original);
+    }
+
+    /// <summary>Emit="all" writes a vector file for every file it generates code for, all in the one folder.</summary>
+    [Fact]
+    public void Vectors_EmitAll_CoverEveryGeneratedFile()
+    {
+        Assert.SkipUnless(HasPython, "Python 3 not found.");
+        var (task, engine) = CreateTask(WriteDialect());
+        task.Dialects[0].SetMetadata("Emit", "all");
+        EnableVectors(task);
+
+        task.Execute().ShouldBeTrue(engine.Summary);
+
+        foreach (string name in (string[])["acme", "common", "standard", "minimal"])
+        {
+            string source = name == "acme" ? Path.Combine(_root, "defs", "acme.xml") : Path.Combine(UpstreamXml, name + ".xml");
+            var vectors = ReadJson(Vectors(name));
+            vectors.GetProperty("dialect").GetString().ShouldBe(name);
+            vectors.GetProperty("xmlHash").GetString().ShouldBe(BuildInfo.HashText(source));
+        }
+    }
+
+    /// <summary>Two dialects whose vectors would be the same file in the same folder: refused, as for code.</summary>
+    [Fact]
+    public void Vectors_TwoDialectsWritingTheSameFile_IsMAVGEN024()
+    {
+        Assert.SkipUnless(HasPython, "Python 3 not found.");
+        string acme = WriteDialect();
+        string other = Path.Combine(_root, "elsewhere", "acme.xml");
+        Directory.CreateDirectory(Path.GetDirectoryName(other)!);
+        File.WriteAllText(other, AcmeXml.Replace("42777", "42797").Replace("42778", "42798"));
+
+        var (task, engine) = CreateTask(acme);
+        var first = new TaskItem(acme);
+        first.SetMetadata("Namespace", "Acme.Mavlink");
+        first.SetMetadata("GenerateVectors", "true");
+        var second = new TaskItem(other);
+        second.SetMetadata("Namespace", "Other.Mavlink");
+        second.SetMetadata("GenerateVectors", "true");
+        task.Dialects = [first, second];
+        task.VectorsDirectory = VectorsFolder;
+
+        task.Execute().ShouldBeFalse();
+        engine.Errors.ShouldContain(e => e.Code == "MAVGEN024");
+    }
+
+    [Fact]
+    public void Vectors_OnAMavlink1Dialect_AreAnError()
+    {
+        var (task, engine) = CreateTask(WriteDialect());
+        EnableVectors(task);
+        task.Dialects[0].SetMetadata("WireProtocol", "1.0");
+
+        task.Execute().ShouldBeFalse();
+        var error = engine.Errors.ShouldHaveSingleItem();
+        error.Code.ShouldBe("MAVGEN025");
+        error.Message.ShouldNotBeNull().ShouldContain("MAVLink 2 only");
+    }
+
+    [Fact]
+    public void Vectors_InvalidMetadata_IsAnError()
+    {
+        var (task, engine) = CreateTask(WriteDialect());
+        task.Dialects[0].SetMetadata("GenerateVectors", "yes");
+
+        task.Execute().ShouldBeFalse();
+        engine.Errors.ShouldHaveSingleItem().Code.ShouldBe("MAVGEN025");
+    }
+
+    [Fact]
+    public void Vectors_WithoutTheVectorGenerator_IsAnError()
+    {
+        // A generator folder with the C# path only, as an older package or a partial checkout would have.
+        string partial = Path.Combine(_root, "partial-generator");
+        foreach (string file in MavlinkGenerate.GeneratorFiles)
+        {
+            string target = Path.Combine(partial, file);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(Path.Combine(GeneratorPath, file), target);
+        }
+
+        var (task, engine) = CreateTask(WriteDialect());
+        task.GeneratorPath = partial;
+        EnableVectors(task);
+
+        task.Execute().ShouldBeFalse();
+        var error = engine.Errors.ShouldHaveSingleItem();
+        error.Code.ShouldBe("MAVGEN030");
+        error.Message.ShouldNotBeNull().ShouldContain("MavlinkGenerateVectors");
+    }
+
+    [Theory]
+    [InlineData(@"C:\repo\src\Proj\Generated", @"C:\repo\tests\vectors", "../../../tests/vectors/")]
+    [InlineData(@"C:\repo\Generated", @"C:\repo\Generated", "")]
+    [InlineData(@"C:\repo\Generated", @"C:\repo\Generated\vectors", "vectors/")]
+    [InlineData(@"C:\Repo\Generated\", @"c:\repo\Tests #1\", "../Tests #1/")]
+    [InlineData(@"C:\repo\Generated", @"D:\vectors", null)]
+    public void RelativeDirectory_IsSegmentWise_AndNullAcrossDrives(string from, string to, string? expected)
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows paths.");
+        MavlinkGenerate.RelativeDirectory(from, to).ShouldBe(expected);
     }
 
     [Fact]
@@ -412,7 +821,7 @@ public sealed class MavlinkGenerateTests : IDisposable
     {
         string csproj = File.ReadAllText(Path.Combine(RepoRoot, "src", "MavLink.Net.CodeGen", "MavLink.Net.CodeGen.csproj"));
 
-        foreach (string file in MavlinkGenerate.GeneratorFiles)
+        foreach (string file in MavlinkGenerate.GeneratorFiles.Concat(MavlinkGenerate.VectorGeneratorFiles))
         {
             // pymavlink/generator/mavcrc.py is packed from $(_PymavlinkSource)generator\mavcrc.py.
             string source = "$(_PymavlinkSource)" + file.Substring("pymavlink/".Length).Replace('/', '\\');

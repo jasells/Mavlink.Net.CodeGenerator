@@ -63,6 +63,24 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
     /// </summary>
     public bool Force { get; set; }
 
+    /// <summary>
+    /// Gets or sets whether to also generate golden test vectors (<c>&lt;dialect&gt;/&lt;dialect&gt;.v2.json</c>)
+    /// for each generated XML file, with pymavlink's own Python implementation. A dialect's
+    /// <c>GenerateVectors</c> metadata overrides this. MAVLink 2 only.
+    /// </summary>
+    public bool GenerateVectors { get; set; }
+
+    /// <summary>
+    /// Gets or sets the folder golden vectors are written to, for dialects without <c>VectorsDir</c>
+    /// metadata. Relative paths resolve against <see cref="ProjectDirectory"/>. Required (here or on the
+    /// item) for any dialect with vectors on: there is no default, so they never land in the source tree
+    /// by surprise.
+    /// </summary>
+    public string? VectorsDirectory { get; set; }
+
+    /// <summary>Gets or sets the project folder, against which relative vector folders resolve.</summary>
+    public string? ProjectDirectory { get; set; }
+
     /// <summary>Gets or sets the namespace of the generated <c>MavlinkBuildInfo</c> class.</summary>
     public string? BuildInfoNamespace { get; set; }
 
@@ -110,6 +128,22 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
         "pymavlink/tools/mavgen.py",
     ];
 
+    // What golden-vector generation adds on top: pymavlink's Python generator (the vectors come from its
+    // implementation, not from the C# under test) and the vector script. Bundled with the rest, but
+    // hashed only for dialects that ask for vectors, so turning the feature on in the package does not
+    // change anyone else's inputs hash.
+    internal static readonly string[] VectorGeneratorFiles =
+    [
+        "pymavlink/generator/mavgen_python.py",
+        "pymavlink/generator/mavtemplate.py",
+        "pymavlink/tools/mavgen_vectors.py",
+    ];
+
+    // Written into the package when it is packed: the pymavlink commit the bundled files come from.
+    // mavgen_vectors.py would otherwise record `git rev-parse` of its own folder, which in an installed
+    // package is "unknown" -- or, with the packages folder inside a git repo, that repo's commit.
+    internal const string CommitFile = "pymavlink/COMMIT";
+
     private void Run()
     {
         string generatorRoot = Path.GetFullPath(GeneratorPath);
@@ -125,15 +159,46 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
         }).ToList();
         string generatorHash = BuildInfo.HashString(string.Join("\n", generatorHashes));
 
-        var jobs = Dialects.Select(item => new Job(item, IncludeClosure.Resolve(item.ItemSpec, IncludePaths))).ToList();
+        string projectDir = Path.GetFullPath(string.IsNullOrWhiteSpace(ProjectDirectory) ? "." : ProjectDirectory!);
+        string generatedDir = Path.GetFullPath(GeneratedDirectory);
+        var jobs = Dialects.Select(item => new Job(item, IncludeClosure.Resolve(item.ItemSpec, IncludePaths),
+                                                   GenerateVectors, VectorsDirectory, projectDir, generatedDir)).ToList();
         if (jobs.Count == 0)
         {
             return;
         }
 
+        // Vector generation's own inputs, only when some dialect asks for vectors: the extra generator
+        // files and the recorded pymavlink commit (it is written into every vector file).
+        string? vectorsHash = null;
+        string? pymavlinkCommit = null;
+        if (jobs.Any(j => j.Vectors))
+        {
+            var vectorInputs = VectorGeneratorFiles.Select(f =>
+            {
+                string path = Path.Combine(generatorRoot, f);
+                if (!File.Exists(path))
+                {
+                    throw new CodeGenException("MAVGEN030", $"Vector generator file not found: {path}. MavlinkGenerateVectors needs it; check MavlinkGeneratorPath.", null);
+                }
+
+                return f + " " + BuildInfo.HashText(path);
+            }).ToList();
+
+            pymavlinkCommit = ReadCommit(generatorRoot);
+            vectorInputs.Add("commit " + (pymavlinkCommit ?? "(from git)"));
+            vectorsHash = BuildInfo.HashString(string.Join("\n", vectorInputs));
+        }
+
         // Everything that can change the output. CheckAgainst only adds warnings, so it is left out.
+        // Vector lines appear only when vectors are on, so the hash is unchanged for everyone else.
         var manifest = new StringBuilder("mavlink-net-codegen 1\n");
         manifest.Append("generator ").Append(generatorHash).Append('\n');
+        if (vectorsHash is not null)
+        {
+            manifest.Append("vectors ").Append(vectorsHash).Append('\n');
+        }
+
         var xmlHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var job in jobs)
@@ -141,7 +206,15 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
             manifest.Append("dialect ").Append(Path.GetFileName(job.Closure.Root))
                     .Append(" emit=").Append(job.Emit)
                     .Append(" namespace=").Append(job.Namespace)
-                    .Append(" wire=").Append(job.WireProtocol).Append('\n');
+                    .Append(" wire=").Append(job.WireProtocol);
+            if (job.Vectors)
+            {
+                // The folder, relative to the generated folder so the hash is the same on every machine:
+                // moving the vectors regenerates them into the new folder.
+                manifest.Append(" vectors=").Append(job.VectorsRelative);
+            }
+
+            manifest.Append('\n');
 
             foreach (string file in job.Closure.Files)
             {
@@ -152,7 +225,7 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
         }
 
         string inputsHash = BuildInfo.HashString(manifest.ToString());
-        string generatedDir = Path.GetFullPath(GeneratedDirectory);
+        Log.LogMessage(MessageImportance.Low, "MAVLink code generation inputs:\n{0}", manifest);
         string buildInfoPath = Path.Combine(generatedDir, BuildInfo.FileName);
         var previous = BuildInfo.TryRead(buildInfoPath);
 
@@ -162,7 +235,7 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
             && previous.Outputs.All(o => File.Exists(FromManifestPath(generatedDir, o))))
         {
             Log.LogMessage(MessageImportance.Low, "MAVLink dialect code is up to date ({0}).", inputsHash.Substring(0, 12));
-            GeneratedFiles = [.. previous.Outputs.Select(o => Item(FromManifestPath(generatedDir, o))), Item(buildInfoPath)];
+            GeneratedFiles = [.. previous.Outputs.Where(IsCode).Select(o => Item(FromManifestPath(generatedDir, o))), Item(buildInfoPath)];
             return;
         }
 
@@ -190,7 +263,7 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
 
         for (int i = 0; i < jobs.Count; i++)
         {
-            foreach (var (name, file) in Generate(python, jobs[i], Path.Combine(stagingRoot, i.ToString(System.Globalization.CultureInfo.InvariantCulture)), generatorRoot))
+            foreach (var (name, file) in Generate(python, jobs[i], Path.Combine(stagingRoot, i.ToString(System.Globalization.CultureInfo.InvariantCulture)), generatorRoot, pymavlinkCommit))
             {
                 if (outputs.ContainsKey(name))
                 {
@@ -212,7 +285,7 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
         var info = new BuildInfo(inputsHash, [.. outputs.Keys.OrderBy(k => k, StringComparer.Ordinal)]);
         info.Write(buildInfoPath, BuildInfoNamespace ?? string.Empty, [.. xmlHashes.Select(x => (x.Key, x.Value))], generatorHash);
 
-        GeneratedFiles = [.. info.Outputs.Select(o => Item(FromManifestPath(generatedDir, o))), Item(buildInfoPath)];
+        GeneratedFiles = [.. info.Outputs.Where(IsCode).Select(o => Item(FromManifestPath(generatedDir, o))), Item(buildInfoPath)];
         Regenerated = true;
 
         Log.LogMessage(MessageImportance.High, "Generated {0} file(s) into {1}. Commit them with {2}.", outputs.Count, generatedDir, BuildInfo.FileName);
@@ -229,7 +302,7 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
     }
 
     // Returns each generated file as (path relative to the output folder, '/'-separated; full staged path).
-    private IEnumerable<(string Name, string File)> Generate(Python python, Job job, string staging, string generatorRoot)
+    private IEnumerable<(string Name, string File)> Generate(Python python, Job job, string staging, string generatorRoot, string? pymavlinkCommit)
     {
         string xmlDir = Path.Combine(staging, "xml");
         string outDir = Path.Combine(staging, "out");
@@ -286,17 +359,154 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
                 job.Closure.Root);
         }
 
+        IEnumerable<(string Name, string File)> vectors = [];
+        if (job.Vectors)
+        {
+            vectors = WriteVectors(python, job, staging, xmlDir, stagedToOriginal, generatorRoot, pymavlinkCommit);
+        }
+
         // The generator writes a folder per dialect, so search the whole tree.
         string prefix = outDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
         return Directory.GetFiles(outDir, "*.g.cs", SearchOption.AllDirectories)
                         .Select(f => (ToManifestPath(f.Substring(prefix.Length)), f))
+                        .Concat(vectors)
                         .ToList();
+    }
+
+    private const string VectorSuffix = ".v2.json";
+
+    // Generated outputs that are compiled. Vector files are outputs too (tracked, regenerated, cleaned up)
+    // but never compiled.
+    private static bool IsCode(string name) => name.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Golden vectors for the XML files this job generated, from pymavlink's Python implementation of the
+    /// same staged XML: <c>&lt;basename&gt;.v2.json</c> in the dialect's vectors folder. Written to staging
+    /// here and published with the code; returned as (manifest name, staged file), the name relative to
+    /// the generated folder (e.g. <c>../../tests/vectors/acme.v2.json</c>).
+    /// </summary>
+    private IEnumerable<(string Name, string File)> WriteVectors(Python python, Job job, string staging, string xmlDir,
+                                                                IReadOnlyDictionary<string, string> stagedToOriginal, string generatorRoot, string? pymavlinkCommit)
+    {
+        // The files the C# generator emitted: the root, or the whole include closure for Emit=all.
+        IReadOnlyList<string> originals = job.Emit == "all" ? job.Closure.Files : new[] { job.Closure.Root };
+        string vectorDir = Path.Combine(staging, "vectors");
+
+        if (Directory.Exists(vectorDir))
+        {
+            Directory.Delete(vectorDir, recursive: true);
+        }
+
+        var args = new List<string> { "-m", "pymavlink.tools.mavgen_vectors", "--output", vectorDir };
+        args.AddRange(originals.Select(f => Path.Combine(xmlDir, Path.GetFileName(f))));
+
+        var stderr = new List<string>();
+        int code = python.Run(
+            args,
+            new Dictionary<string, string> { ["PYTHONPATH"] = generatorRoot },
+            line => Report(line, stagedToOriginal),
+            line =>
+            {
+                stderr.Add(line);
+                Report(line, stagedToOriginal);
+            });
+
+        if (code != 0)
+        {
+            string last = stderr.Select(l => l.Trim()).LastOrDefault(l => l.Length > 0) ?? "(no output)";
+            throw new CodeGenException("MAVGEN033",
+                $"Golden vector generation failed (exit code {code}) for {Path.GetFileName(job.Closure.Root)}: {Unstage(last, stagedToOriginal)} Build with -v:d for the full output.",
+                job.Closure.Root);
+        }
+
+        var results = new List<(string Name, string File)>();
+        foreach (string original in originals)
+        {
+            string basename = Path.GetFileNameWithoutExtension(original);
+            string produced = Path.Combine(vectorDir, basename + VectorSuffix);
+            if (!File.Exists(produced))
+            {
+                throw new CodeGenException("MAVGEN033", $"Golden vector generation wrote no {basename}{VectorSuffix}.", original);
+            }
+
+            string json = File.ReadAllText(produced);
+
+            // The XML hash must be the original file's, as MavlinkBuildInfo.XmlHashes records it. Staging
+            // rewrites <include> paths to bare names, so the staged copy can hash differently.
+            string staged = Path.Combine(xmlDir, Path.GetFileName(original));
+            string stagedHash = BuildInfo.HashText(staged);
+            string originalHash = BuildInfo.HashText(original);
+            if (stagedHash != originalHash)
+            {
+                json = json.Replace("\"xmlHash\": \"" + stagedHash + "\"", "\"xmlHash\": \"" + originalHash + "\"");
+            }
+
+            // The pymavlink commit the package was packed from, rather than whatever git finds.
+            if (pymavlinkCommit is not null)
+            {
+                json = PymavlinkField.Replace(json, "\"pymavlink\": \"" + JsonEscape(pymavlinkCommit) + "\"", 1);
+            }
+
+            File.WriteAllText(produced, json, new UTF8Encoding(false));
+            results.Add((job.VectorsRelative + basename + VectorSuffix, produced));
+        }
+
+        return results;
+    }
+
+    private static readonly Regex PymavlinkField = new("\"pymavlink\": \"(?:[^\"\\\\]|\\\\.)*\"", RegexOptions.CultureInvariant);
+
+    private static string JsonEscape(string value) => value.Replace("\\", "\\\\").Replace("\"", "\\\"");
+
+    // The commit recorded at pack time, or null in a generator checkout (where the script asks git).
+    private static string? ReadCommit(string generatorRoot)
+    {
+        string path = Path.Combine(generatorRoot, CommitFile);
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        string commit = File.ReadAllText(path).Trim();
+        return commit.Length == 0 ? null : commit;
     }
 
     private static string ToManifestPath(string relative) => relative.Replace('\\', '/');
 
+    // Full path collapses the ../ of outputs outside the generated folder (vector files).
     private static string FromManifestPath(string generatedDir, string name)
-        => Path.Combine(generatedDir, name.Replace('/', Path.DirectorySeparatorChar));
+        => Path.GetFullPath(Path.Combine(generatedDir, name.Replace('/', Path.DirectorySeparatorChar)));
+
+    /// <summary>
+    /// The folder <paramref name="toDir"/> relative to <paramref name="fromDir"/>, '/'-separated with a
+    /// trailing '/', e.g. <c>../../tests/vectors/</c>; empty when they are the same folder. Null when no
+    /// relative path exists (different drives). netstandard2.0 has no Path.GetRelativePath, and Uri-based
+    /// versions mangle names containing '#' or '%', so this compares path segments.
+    /// </summary>
+    internal static string? RelativeDirectory(string fromDir, string toDir)
+    {
+        char[] separators = [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar];
+        string from = Path.GetFullPath(fromDir).TrimEnd(separators);
+        string to = Path.GetFullPath(toDir).TrimEnd(separators);
+
+        // Windows paths are case-insensitive; elsewhere they are not.
+        var comparison = Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!string.Equals(Path.GetPathRoot(from), Path.GetPathRoot(to), comparison))
+        {
+            return null;
+        }
+
+        string[] a = from.Split(separators, StringSplitOptions.RemoveEmptyEntries);
+        string[] b = to.Split(separators, StringSplitOptions.RemoveEmptyEntries);
+        int common = 0;
+        while (common < a.Length && common < b.Length && string.Equals(a[common], b[common], comparison))
+        {
+            common++;
+        }
+
+        var parts = Enumerable.Repeat("..", a.Length - common).Concat(b.Skip(common)).ToList();
+        return parts.Count == 0 ? string.Empty : string.Join("/", parts) + "/";
+    }
 
     private void Report(string line, IReadOnlyDictionary<string, string> stagedToOriginal)
     {
@@ -356,11 +566,13 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
         }
 
         // A folder is removed only if a stale output was deleted from it and nothing else is left, so a
-        // folder holding anything the task didn't write survives.
-        string root = Path.GetFullPath(generatedDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        // folder holding anything the task didn't write survives. And only a folder strictly inside the
+        // generated folder: a vectors folder is the user's (e.g. tests/vectors), kept even when emptied.
+        string root = Path.GetFullPath(generatedDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                      + Path.DirectorySeparatorChar;
         foreach (string dir in emptiedCandidates.OrderByDescending(d => d.Length))
         {
-            if (!string.Equals(Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar), root, StringComparison.OrdinalIgnoreCase)
+            if (Path.GetFullPath(dir).StartsWith(root, StringComparison.OrdinalIgnoreCase)
                 && Directory.Exists(dir)
                 && !Directory.EnumerateFileSystemEntries(dir).Any())
             {
@@ -388,7 +600,8 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
 
     private sealed class Job
     {
-        public Job(ITaskItem item, IncludeClosure closure)
+        public Job(ITaskItem item, IncludeClosure closure, bool vectorsByDefault, string? vectorsDirByDefault,
+                   string projectDir, string generatedDir)
         {
             Closure = closure;
             Emit = Metadata(item, "Emit", "root").ToLowerInvariant();
@@ -399,7 +612,51 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
             {
                 throw new CodeGenException("MAVGEN025", $"Emit must be 'root' or 'all', not '{Emit}'.", closure.Root);
             }
+
+            string vectors = Metadata(item, "GenerateVectors", string.Empty);
+            Vectors = vectors.Length == 0
+                ? vectorsByDefault
+                : bool.TryParse(vectors, out bool parsed)
+                    ? parsed
+                    : throw new CodeGenException("MAVGEN025", $"GenerateVectors must be 'true' or 'false', not '{vectors}'.", closure.Root);
+
+            if (Vectors && WireProtocol != "2.0")
+            {
+                throw new CodeGenException("MAVGEN025",
+                    $"Golden vectors are MAVLink 2 only, but WireProtocol is '{WireProtocol}'. Set GenerateVectors=\"false\" on this dialect.", closure.Root);
+            }
+
+            if (!Vectors)
+            {
+                return;
+            }
+
+            // Where they go: the item's VectorsDir, else MavlinkVectorsDir. No default, so vectors are never
+            // written somewhere the user didn't choose (such as the source tree).
+            string dir = Metadata(item, "VectorsDir", vectorsDirByDefault ?? string.Empty);
+            if (dir.Length == 0)
+            {
+                throw new CodeGenException("MAVGEN025",
+                    $"GenerateVectors is on for {Path.GetFileName(closure.Root)} but no folder is set for the vectors: "
+                    + "add VectorsDir=\"...\" to the MavlinkDialect item, or set MavlinkVectorsDir.", closure.Root);
+            }
+
+            VectorsDir = Path.GetFullPath(Path.Combine(projectDir, dir));
+            VectorsRelative = RelativeDirectory(generatedDir, VectorsDir)
+                ?? throw new CodeGenException("MAVGEN025",
+                    $"The vectors folder {VectorsDir} must be on the same drive as the generated code ({generatedDir}).", closure.Root);
         }
+
+        public bool Vectors { get; }
+
+        /// <summary>Gets the full path of the vectors folder; null when vectors are off.</summary>
+        public string? VectorsDir { get; }
+
+        /// <summary>
+        /// Gets the vectors folder relative to the generated folder, '/'-separated with a trailing '/'
+        /// (empty if they are the same folder): the prefix of each vector file's manifest name.
+        /// </summary>
+        public string VectorsRelative { get; } = string.Empty;
 
         public IncludeClosure Closure { get; }
 

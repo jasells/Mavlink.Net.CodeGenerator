@@ -36,6 +36,9 @@
                      CheckAgainst="@(_MavlinkCheckAgainst)"
                      Python="$(MavlinkPython)"
                      Force="$(MavlinkForceRegenerate)"
+                     GenerateVectors="$(MavlinkGenerateVectors)"
+                     VectorsDirectory="$(MavlinkVectorsDir)"
+                     ProjectDirectory="$(MSBuildProjectDirectory)"
                      BuildInfoNamespace="$(RootNamespace)"
                      RegistrationHint="$(MavlinkRegistrationHint)">
       <Output TaskParameter="GeneratedFiles" ItemName="_MavlinkGeneratedFiles" />

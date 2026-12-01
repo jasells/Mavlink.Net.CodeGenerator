@@ -1,9 +1,9 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <!-- Local-build placeholder. CI computes the real version from BuildInfo.txt with XDev.EasyVersion
          and passes it as -p:Version=<computed>, overriding this. -->
-    <Version>0.0.1-local</Version>
+    <Version>0.0.1-local003</Version>
 
     <!-- netstandard2.0: loads in Visual Studio's .NET Framework MSBuild as well as `dotnet build`. -->
     <TargetFramework>netstandard2.0</TargetFramework>
@@ -21,7 +21,7 @@
          the task runs them as a separate process. See THIRD-PARTY-NOTICES.txt. -->
     <PackageLicenseExpression>MIT AND GPL-3.0-or-later</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageIcon>icon-128.png</PackageIcon>
+    <PackageIcon>icon-128-dark.png</PackageIcon>
 
     <!-- A build tool: consumers get PrivateAssets=all automatically, and nothing flows to their dependents. -->
     <DevelopmentDependency>true</DevelopmentDependency>
@@ -64,7 +64,7 @@
     <None Include="_._" Pack="true" PackagePath="lib\netstandard2.0" Visible="false" />
     <None Include="README.md" Pack="true" PackagePath="" />
     <None Include="THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="" />
-    <None Include="..\icon-128.png" Pack="true" PackagePath="" Visible="false" />
+    <None Include="..\icon-128-dark.png" Pack="true" PackagePath="" Visible="false" />
 
     <!-- The C#-path generator, from the pinned submodule. The package version is the generator pin. -->
     <None Include="$(_PymavlinkSource)__init__.py" Pack="true" PackagePath="tools\pymavlink" Visible="false" />
@@ -73,8 +73,35 @@
           Pack="true" PackagePath="tools\pymavlink\generator" Visible="false" />
     <None Include="$(_PymavlinkSource)tools\__init__.py;$(_PymavlinkSource)tools\mavgen.py" Pack="true" PackagePath="tools\pymavlink\tools" Visible="false" />
 
+    <!-- Golden vectors (MavlinkGenerateVectors): pymavlink's Python generator and the vector script.
+         MavlinkGenerate.VectorGeneratorFiles; standard library only (the generated code's fastcrc is optional). -->
+    <None Include="$(_PymavlinkSource)generator\mavgen_python.py;$(_PymavlinkSource)generator\mavtemplate.py" Pack="true" PackagePath="tools\pymavlink\generator" Visible="false" />
+    <None Include="$(_PymavlinkSource)tools\mavgen_vectors.py" Pack="true" PackagePath="tools\pymavlink\tools" Visible="false" />
+
     <!-- Upstream XML, the default MavlinkIncludePath so <include>common.xml</include> resolves. -->
     <None Include="$(_MavlinkDefinitions)*.xml" Pack="true" PackagePath="message_definitions\v1.0" Visible="false" />
   </ItemGroup>
+
+  <!--
+    tools/pymavlink/COMMIT: the pymavlink commit the bundled files come from, written into every golden
+    vector file the task generates (MavlinkGenerate.CommitFile). Read from the submodule at pack time, in
+    the same form mavgen_vectors.py itself records: the hash, plus " (with uncommitted changes)" if dirty.
+  -->
+  <Target Name="_MavlinkPackPymavlinkCommit" BeforeTargets="_GetPackageFiles">
+    <Exec Command="git -C &quot;$(_PymavlinkSource.TrimEnd('\'))&quot; rev-parse HEAD" ConsoleToMSBuild="true" StandardOutputImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_PymavlinkCommit" />
+    </Exec>
+    <Exec Command="git -C &quot;$(_PymavlinkSource.TrimEnd('\'))&quot; status --porcelain" ConsoleToMSBuild="true" StandardOutputImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_PymavlinkDirty" />
+    </Exec>
+    <PropertyGroup>
+      <_PymavlinkCommit Condition="'$(_PymavlinkDirty)' != ''">$(_PymavlinkCommit) (with uncommitted changes)</_PymavlinkCommit>
+    </PropertyGroup>
+    <!-- Named COMMIT on disk and packed into the folder: a PackagePath with no extension is a folder. -->
+    <WriteLinesToFile File="$(IntermediateOutputPath)pymavlink\COMMIT" Lines="$(_PymavlinkCommit)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <None Include="$(IntermediateOutputPath)pymavlink\COMMIT" Pack="true" PackagePath="tools\pymavlink" Visible="false" />
+    </ItemGroup>
+  </Target>
 
 </Project>

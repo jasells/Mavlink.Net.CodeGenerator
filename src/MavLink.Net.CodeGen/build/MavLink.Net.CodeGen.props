@@ -16,6 +16,8 @@
                     MavLink.Net.Dialects.<Name>. Included files always keep theirs, so typed fields refer
                     to the included packages' types.
       WireProtocol  2.0 (default) or 1.0.
+      GenerateVectors  true/false: overrides MavlinkGenerateVectors for this dialect.
+      VectorsDir    Folder for this dialect's vectors, relative to the project; overrides MavlinkVectorsDir.
   -->
   <PropertyGroup>
     <!-- Committed output: the *.g.cs and MavlinkBuildInfo.g.cs, the hash gate. -->
@@ -39,6 +41,16 @@
          -p:MavlinkForceRegenerate=true, then fail if git status (porcelain) lists anything under Generated.
          Needs Python 3, as any regeneration does. See the README. -->
     <MavlinkForceRegenerate Condition="'$(MavlinkForceRegenerate)' == ''">false</MavlinkForceRegenerate>
+
+    <!-- Golden test vectors: off by default. When on, <dialect>.v2.json is written for each generated XML file,
+         from pymavlink's own Python implementation of the same XML, together with the code and behind the same
+         hash gate. A dialect's GenerateVectors="true|false" metadata overrides this. MAVLink 2 only. -->
+    <MavlinkGenerateVectors Condition="'$(MavlinkGenerateVectors)' == ''">false</MavlinkGenerateVectors>
+
+    <!-- Where vectors go, relative to the project folder; a dialect's VectorsDir metadata overrides it. No
+         default: required when vectors are on (MAVGEN025 otherwise), so they never land in the source tree by
+         surprise. Typically a test folder, e.g. ..\..\tests\vectors\. -->
+    <MavlinkVectorsDir Condition="'$(MavlinkVectorsDir)' == ''"></MavlinkVectorsDir>
 
     <!-- After regenerating, remind the project to call MavlinkRegistry.RegisterDialect(...). -->
     <MavlinkRegistrationHint Condition="'$(MavlinkRegistrationHint)' == ''">true</MavlinkRegistrationHint>

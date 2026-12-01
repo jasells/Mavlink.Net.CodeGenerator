@@ -9,7 +9,9 @@
     pin or the generator changes: each vector file records the XML hash, and a consumer's test fails
     while it no longer matches the hash in its generated code's MavlinkBuildInfo.
 
-    TODO (next step): cover every bundled XML file and pack vectors/ into the package.
+    Projects that use the package should set MavlinkGenerateVectors instead: the task then generates
+    vectors with their code, from the same bundled XML. This script remains for generating vectors
+    straight from the submodules (e.g. to inspect a submodule bump before packing).
 
     Needs Python 3 (no packages). Finds it the same way MavLink.Net.CodeGen does, or pass -Python.
 #>
