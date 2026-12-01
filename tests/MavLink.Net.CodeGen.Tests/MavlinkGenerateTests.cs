@@ -601,16 +601,89 @@ public sealed class MavlinkGenerateTests : IDisposable
         error.Message.ShouldNotBeNull().ShouldContain("MavlinkGenerateVectors");
     }
 
+    /// <summary>
+    /// RelativeDirectory exists because the task targets netstandard2.0, which lacks
+    /// Path.GetRelativePath. The tests run on .NET 10, which has it, so it is the reference: for folders
+    /// built with Path.Combine under this test's root, the result must be Path.GetRelativePath's, in the
+    /// manifest's form ('/'-separated, trailing '/', empty for the same folder). Runs on every OS, and
+    /// takes each OS's case rules from .NET itself (repo vs Repo: one folder on Windows, two elsewhere).
+    /// </summary>
     [Theory]
-    [InlineData(@"C:\repo\src\Proj\Generated", @"C:\repo\tests\vectors", "../../../tests/vectors/")]
-    [InlineData(@"C:\repo\Generated", @"C:\repo\Generated", "")]
-    [InlineData(@"C:\repo\Generated", @"C:\repo\Generated\vectors", "vectors/")]
-    [InlineData(@"C:\Repo\Generated\", @"c:\repo\Tests #1\", "../Tests #1/")]
-    [InlineData(@"C:\repo\Generated", @"D:\vectors", null)]
-    public void RelativeDirectory_IsSegmentWise_AndNullAcrossDrives(string from, string to, string? expected)
+    [InlineData(new[] { "src", "Proj", "Generated" }, new[] { "tests", "vectors" }, false)]
+    [InlineData(new[] { "Generated" }, new[] { "Generated" }, false)]
+    [InlineData(new[] { "Generated" }, new[] { "Generated", "vectors" }, false)]
+    [InlineData(new[] { "Generated" }, new[] { "Tests #1" }, true)]
+    [InlineData(new[] { "repo", "Generated" }, new[] { "Repo", "vectors" }, false)]
+    public void RelativeDirectory_MatchesPathGetRelativePath(string[] fromSegments, string[] toSegments, bool trailingSeparator)
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows paths.");
+        string from = Path.Combine([_root, .. fromSegments]);
+        string to = Path.Combine([_root, .. toSegments]);
+        if (trailingSeparator)
+        {
+            from += Path.DirectorySeparatorChar;
+            to += Path.DirectorySeparatorChar;
+        }
+
+        // GetRelativePath keeps a trailing separator when the input had one; the manifest form adds exactly one.
+        string reference = Path.TrimEndingDirectorySeparator(Path.GetRelativePath(from, to));
+        string expected = reference == "." ? string.Empty : reference.Replace(Path.DirectorySeparatorChar, '/') + "/";
+
         MavlinkGenerate.RelativeDirectory(from, to).ShouldBe(expected);
+    }
+
+    /// <summary>The exact form written into the manifest, pinned once.</summary>
+    [Fact]
+    public void RelativeDirectory_IsForwardSlashed_WithATrailingSlash()
+    {
+        string from = Path.Combine(_root, "src", "Proj", "Generated");
+        string to = Path.Combine(_root, "tests", "vectors");
+
+        MavlinkGenerate.RelativeDirectory(from, to).ShouldBe("../../../tests/vectors/");
+    }
+
+    /// <summary>Only Windows has drives: across them there is no relative path, and the task reports it.</summary>
+    [Fact]
+    public void RelativeDirectory_AcrossDrives_IsNull()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Only Windows has drive letters.");
+
+        MavlinkGenerate.RelativeDirectory(@"C:\repo\Generated", @"D:\vectors").ShouldBeNull();
+    }
+
+    /// <summary>
+    /// Project files are written with '\'. On Linux that is a filename character, so every path the task
+    /// combines itself is normalised to the OS separator first. The inputs are literal on purpose: they are
+    /// what a project file contains, whichever OS builds it.
+    /// </summary>
+    [Theory]
+    [InlineData(@"..\..\tests\vectors\")]
+    [InlineData("../../tests/vectors/")]
+    [InlineData(@"..\../tests\vectors/")]
+    public void NormalizeSeparators_UsesTheOsSeparatorThroughout(string projectFileText)
+    {
+        string expected = Path.Combine("..", "..", "tests", "vectors") + Path.DirectorySeparatorChar;
+
+        MavlinkGenerate.NormalizeSeparators(projectFileText).ShouldBe(expected);
+    }
+
+    /// <summary>
+    /// The property form with Windows separators, as a csproj usually has it, lands in the right folder on
+    /// every OS -- not in a folder whose name contains backslashes.
+    /// </summary>
+    [Fact]
+    public void Vectors_BackslashFolderInTheProperty_ResolvesOnEveryOs()
+    {
+        Assert.SkipUnless(HasPython, "Python 3 not found.");
+        var (task, engine) = CreateTask(WriteDialect());
+        task.GenerateVectors = true;
+        task.VectorsDirectory = @"tests\vectors\"; // literal: the text of a Windows-authored project file
+
+        task.Execute().ShouldBeTrue(engine.Summary);
+
+        File.Exists(Vectors("acme")).ShouldBeTrue();
+        Directory.GetDirectories(_root, "*", SearchOption.AllDirectories)
+                 .Select(Path.GetFileName)
+                 .ShouldNotContain(name => name!.Contains('\\'), "no folder named with a backslash");
     }
 
     [Fact]

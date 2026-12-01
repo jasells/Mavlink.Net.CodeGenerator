@@ -1,9 +1,9 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <!-- Local-build placeholder. CI computes the real version from BuildInfo.txt with XDev.EasyVersion
          and passes it as -p:Version=<computed>, overriding this. -->
-    <Version>0.0.1-local003</Version>
+    <Version>0.0.1-local</Version>
 
     <!-- netstandard2.0: loads in Visual Studio's .NET Framework MSBuild as well as `dotnet build`. -->
     <TargetFramework>netstandard2.0</TargetFramework>

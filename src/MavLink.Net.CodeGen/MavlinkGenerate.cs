@@ -146,7 +146,7 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
 
     private void Run()
     {
-        string generatorRoot = Path.GetFullPath(GeneratorPath);
+        string generatorRoot = Path.GetFullPath(NormalizeSeparators(GeneratorPath));
         var generatorHashes = GeneratorFiles.Select(f =>
         {
             string path = Path.Combine(generatorRoot, f);
@@ -159,9 +159,10 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
         }).ToList();
         string generatorHash = BuildInfo.HashString(string.Join("\n", generatorHashes));
 
-        string projectDir = Path.GetFullPath(string.IsNullOrWhiteSpace(ProjectDirectory) ? "." : ProjectDirectory!);
-        string generatedDir = Path.GetFullPath(GeneratedDirectory);
-        var jobs = Dialects.Select(item => new Job(item, IncludeClosure.Resolve(item.ItemSpec, IncludePaths),
+        string projectDir = Path.GetFullPath(string.IsNullOrWhiteSpace(ProjectDirectory) ? "." : NormalizeSeparators(ProjectDirectory!));
+        string generatedDir = Path.GetFullPath(NormalizeSeparators(GeneratedDirectory));
+        string[] includePaths = (IncludePaths ?? []).Select(NormalizeSeparators).ToArray();
+        var jobs = Dialects.Select(item => new Job(item, IncludeClosure.Resolve(item.ItemSpec, includePaths),
                                                    GenerateVectors, VectorsDirectory, projectDir, generatedDir)).ToList();
         if (jobs.Count == 0)
         {
@@ -259,7 +260,7 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
         // Keyed by path relative to the generated folder, '/'-separated (e.g. common/mavlink_heartbeat_t.g.cs),
         // so the manifest reads the same whichever OS wrote it.
         var outputs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        string stagingRoot = Path.Combine(Path.GetFullPath(IntermediateDirectory), "mavgen");
+        string stagingRoot = Path.Combine(Path.GetFullPath(NormalizeSeparators(IntermediateDirectory)), "mavgen");
 
         for (int i = 0; i < jobs.Count; i++)
         {
@@ -478,6 +479,16 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
         => Path.GetFullPath(Path.Combine(generatedDir, name.Replace('/', Path.DirectorySeparatorChar)));
 
     /// <summary>
+    /// Makes both '\' and '/' the OS's separator. Project files are usually written with '\', and MSBuild
+    /// fixes that up on Linux/macOS only for item specs, not for metadata or properties a task reads as
+    /// strings. Unnormalised, <c>VectorsDir="..\..\tests\vectors\"</c> on Linux names ONE folder called
+    /// <c>..\..\tests\vectors\</c> inside the project. A literal backslash in a folder name could not be
+    /// written in a project file anyway, so nothing usable is lost. A no-op on Windows.
+    /// </summary>
+    internal static string NormalizeSeparators(string path)
+        => path.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
+
+    /// <summary>
     /// The folder <paramref name="toDir"/> relative to <paramref name="fromDir"/>, '/'-separated with a
     /// trailing '/', e.g. <c>../../tests/vectors/</c>; empty when they are the same folder. Null when no
     /// relative path exists (different drives). netstandard2.0 has no Path.GetRelativePath, and Uri-based
@@ -641,7 +652,7 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
                     + "add VectorsDir=\"...\" to the MavlinkDialect item, or set MavlinkVectorsDir.", closure.Root);
             }
 
-            VectorsDir = Path.GetFullPath(Path.Combine(projectDir, dir));
+            VectorsDir = Path.GetFullPath(Path.Combine(projectDir, NormalizeSeparators(dir)));
             VectorsRelative = RelativeDirectory(generatedDir, VectorsDir)
                 ?? throw new CodeGenException("MAVGEN025",
                     $"The vectors folder {VectorsDir} must be on the same drive as the generated code ({generatedDir}).", closure.Root);
