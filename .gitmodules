@@ -5,3 +5,4 @@
 [submodule "external/mavlink"]
 	path = external/mavlink
 	url = https://github.com/mavlink/mavlink
+	ignore = dirty
