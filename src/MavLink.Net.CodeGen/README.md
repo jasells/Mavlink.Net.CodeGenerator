@@ -1,5 +1,7 @@
 # MavLink.Net.CodeGen
 
+<img src="https://dev.azure.com/xdevapps/MavLink.Net/_apis/git/repositories/CodeGenerator.Task/items?path=/src/Designer-mav-dark.png&versionDescriptor.versionType=commit&versionDescriptor.version=de171a197c0646ae70a9bb1db6a68b5105c93db6&api-version=7.0" alt="MavLink.Net.CodeGen" width="200" height="200" align="left">
+
 Latest release: [![NuGet stable](https://img.shields.io/nuget/v/MavLink.Net.CodeGen)](https://www.nuget.org/packages/MavLink.Net.CodeGen)
 
 Latest build: [![NuGet pre-release](https://img.shields.io/nuget/vpre/MavLink.Net.CodeGen)](https://www.nuget.org/packages/MavLink.Net.CodeGen)
@@ -18,10 +20,13 @@ C# from your MAVLink dialect XML at build time.  You don't need this build tool 
 
 ## Requirements
 
-- **Python 3**, but only if you need to *regenerate*. The generated code is committed, together with a
-  `MavlinkBuildInfo.g.cs` manifest of input hashes. A build regenerates only when the XML, the generator
-  or the options changed; otherwise it just compares hashes. CI agents, and anyone not editing the XML,
-  need no Python.
+- **Python 3**, but only on machines that *regenerate*. A build regenerates only when the XML, the generator
+  or the options changed, or when the generated files are missing; otherwise it just compares hashes.
+  If the generated code is committed, including the `MavlinkBuildInfo.g.cs` manifest of input hashes, 
+  CI agents and anyone not editing the XML need no Python. If it
+  isn't, every fresh clone and CI agent regenerates on its first build and needs Python 3 (error
+  MAVGEN010 without it).  Committing the generated code is recommended, so that users of the package don't need Python 3,
+  and it also makes any dialect changes more visible in PRs/git history.
 - Python is found through `py -3`, `python3` or `python` on PATH, or a per-user python.org install on
   Windows. Set `MavlinkPython` to choose one. No Python packages are needed; if `lxml` is installed, the
   XML is also validated against the schema.

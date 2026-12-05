@@ -240,14 +240,19 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
             return;
         }
 
-        bool forcedOnly = Force && previous is not null && previous.InputsHash == inputsHash;
+        bool inputsMatch = previous is not null && previous.InputsHash == inputsHash;
+        const string installPython = "Install Python 3 (https://www.python.org/downloads/) or set MavlinkPython to an interpreter";
         var python = CodeGen.Python.Find(Python)
             ?? throw new CodeGenException("MAVGEN010",
-                forcedOnly
+                Force && inputsMatch
                     ? "MavlinkForceRegenerate is set, so the dialect code is regenerated even though nothing changed, and that needs Python 3. "
-                      + "Install Python 3 (https://www.python.org/downloads/) or set MavlinkPython to an interpreter, or build without MavlinkForceRegenerate."
+                      + installPython + ", or build without MavlinkForceRegenerate."
+                    : previous is null || inputsMatch
+                    ? $"The generated MAVLink dialect code is missing from {generatedDir}, so it must be generated, and that needs Python 3. "
+                      + installPython + ". Machines without Python need the generated files committed: "
+                      + $"generate them once where Python is installed and commit them with {BuildInfo.FileName}."
                     : "The MAVLink dialect XML or the generator changed, so the dialect code must be regenerated, and that needs Python 3. "
-                      + "Install Python 3 (https://www.python.org/downloads/) or set MavlinkPython to an interpreter. "
+                      + installPython + ". "
                       + "Machines that don't change the XML don't need Python: commit the regenerated files.",
                 jobs[0].Closure.Root);
 

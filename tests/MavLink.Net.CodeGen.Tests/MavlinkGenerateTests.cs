@@ -740,7 +740,9 @@ public sealed class MavlinkGenerateTests : IDisposable
         var (again, engine) = CreateTask(dialect, python: Path.Combine(_root, "no-such-python.exe"));
 
         again.Execute().ShouldBeFalse();
-        engine.Errors.ShouldHaveSingleItem().Code.ShouldBe("MAVGEN010");
+        var error = engine.Errors.ShouldHaveSingleItem();
+        error.Code.ShouldBe("MAVGEN010");
+        error.Message.ShouldNotBeNull().ShouldContain("XML or the generator changed");
     }
 
     [Fact]
@@ -749,7 +751,9 @@ public sealed class MavlinkGenerateTests : IDisposable
         var (task, engine) = CreateTask(WriteDialect(), python: Path.Combine(_root, "no-such-python.exe"));
 
         task.Execute().ShouldBeFalse();
-        engine.Errors.ShouldHaveSingleItem().Code.ShouldBe("MAVGEN010");
+        var error = engine.Errors.ShouldHaveSingleItem();
+        error.Code.ShouldBe("MAVGEN010");
+        error.Message.ShouldNotBeNull().ShouldContain("code is missing", customMessage: "nothing changed; the files were never generated or committed");
     }
 
     [Fact]
