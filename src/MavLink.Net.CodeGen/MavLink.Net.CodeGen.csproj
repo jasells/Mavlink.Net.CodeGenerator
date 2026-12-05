@@ -86,14 +86,32 @@
     tools/pymavlink/COMMIT: the pymavlink commit the bundled files come from, written into every golden
     vector file the task generates (MavlinkGenerate.CommitFile). Read from the submodule at pack time, in
     the same form mavgen_vectors.py itself records: the hash, plus " (with uncommitted changes)" if dirty.
+
+    "Dirty" means a file this package SHIPS differs from that commit, not anything anywhere in the
+    submodule. pymavlink has CRLF files in its index and a malformed .gitattributes line, so a fresh
+    checkout (e.g. a Linux CI agent) can show unshipped files as modified; checking the whole submodule
+    marked 0.0.1-alpha001 dirty although nothing it shipped had changed.
   -->
   <Target Name="_MavlinkPackPymavlinkCommit" BeforeTargets="_GetPackageFiles">
+    <PropertyGroup>
+      <_PymavlinkSourceFull>$([System.IO.Path]::GetFullPath('$(_PymavlinkSource)'))</_PymavlinkSourceFull>
+    </PropertyGroup>
+    <!-- The files packed from the submodule: the same None items that put them in tools/pymavlink, so the
+         check can't drift from what ships. -->
+    <ItemGroup>
+      <_PymavlinkShipped Include="@(None->'%(FullPath)')"
+                         Condition="'%(None.Pack)' == 'true' and $([System.String]::Copy('%(None.FullPath)').StartsWith('$(_PymavlinkSourceFull)'))" />
+    </ItemGroup>
+    <Error Condition="'@(_PymavlinkShipped)' == ''" Text="No pymavlink files found to pack under $(_PymavlinkSourceFull). Run: git submodule update --init" />
+
     <Exec Command="git -C &quot;$(_PymavlinkSource.TrimEnd('\'))&quot; rev-parse HEAD" ConsoleToMSBuild="true" StandardOutputImportance="low">
       <Output TaskParameter="ConsoleOutput" PropertyName="_PymavlinkCommit" />
     </Exec>
-    <Exec Command="git -C &quot;$(_PymavlinkSource.TrimEnd('\'))&quot; status --porcelain" ConsoleToMSBuild="true" StandardOutputImportance="low">
+    <Exec Command="git -C &quot;$(_PymavlinkSource.TrimEnd('\'))&quot; status --porcelain -- @(_PymavlinkShipped->'&quot;%(Identity)&quot;', ' ')" ConsoleToMSBuild="true" StandardOutputImportance="low">
       <Output TaskParameter="ConsoleOutput" PropertyName="_PymavlinkDirty" />
     </Exec>
+    <Warning Condition="'$(_PymavlinkDirty)' != ''"
+             Text="Bundled pymavlink files differ from commit $(_PymavlinkCommit), so the package records it as '(with uncommitted changes)' and every golden vector generated with it says so: $(_PymavlinkDirty)" />
     <PropertyGroup>
       <_PymavlinkCommit Condition="'$(_PymavlinkDirty)' != ''">$(_PymavlinkCommit) (with uncommitted changes)</_PymavlinkCommit>
     </PropertyGroup>
