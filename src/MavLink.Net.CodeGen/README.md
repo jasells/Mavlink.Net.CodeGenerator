@@ -1,6 +1,19 @@
 # MavLink.Net.CodeGen
 
-Generates [MavLink.Net](https://xdevapps.visualstudio.com/DefaultCollection/MavLink.Net/_git/MavLink.Net)
+Latest release: [![NuGet stable](https://img.shields.io/nuget/v/MavLink.Net.CodeGen)](https://www.nuget.org/packages/MavLink.Net.CodeGen)
+
+Latest build: [![NuGet pre-release](https://img.shields.io/nuget/vpre/MavLink.Net.CodeGen)](https://www.nuget.org/packages/MavLink.Net.CodeGen)
+
+Alpha builds: [Mavlink.Net feed](https://dev.azure.com/xdevapps/MavLink.Net/_artifacts/feed/Mavlink.Net/NuGet/MavLink.Net.CodeGen)
+(NuGet source `https://pkgs.dev.azure.com/xdevapps/MavLink.Net/_packaging/Mavlink.Net/nuget/v3/index.json`)
+
+Build status: [![Build status](https://dev.azure.com/xdevapps/MavLink.Net/_apis/build/status/MavLink.Net-CI?branchName=dev)](https://dev.azure.com/xdevapps/MavLink.Net/_build/latest?definitionId=159&branchName=dev)
+
+Tests: [![PR validation](https://dev.azure.com/xdevapps/MavLink.Net/_apis/build/status/CodeGen-PR%20validation?branchName=master)](https://dev.azure.com/xdevapps/MavLink.Net/_build/latest?definitionId=157&branchName=master) [![Tests](https://img.shields.io/azure-devops/tests/xdevapps/MavLink.Net/157)](https://dev.azure.com/xdevapps/MavLink.Net/_build/latest?definitionId=157) [![Coverage](https://img.shields.io/azure-devops/coverage/xdevapps/MavLink.Net/157)](https://dev.azure.com/xdevapps/MavLink.Net/_build/latest?definitionId=157)
+
+Source [repo](https://dev.azure.com/xdevapps/MavLink.Net/_git/CodeGenerator.Task) · GitHub [mirror](https://github.com/jasells/Mavlink.Net.CodeGenerator)
+
+Generates [MavLink.Net](https://dev.azure.com/xdevapps/MavLink.Net/_git/MavLink.Net)
 C# from your MAVLink dialect XML at build time.  You don't need this build tool to use packages (custom dialect libs) built from this.
 
 ## Requirements
@@ -203,7 +216,7 @@ public class AcmeVectorTests
 
 Add a theory like the first for each message. MavLink.Net's own test helpers (`GoldenVectors`,
 `DialectConformance` in the
-[MavLink.Net repo](https://xdevapps.visualstudio.com/DefaultCollection/MavLink.Net/_git/MavLink.Net)'s
+[MavLink.Net repo](https://dev.azure.com/xdevapps/MavLink.Net/_git/MavLink.Net)'s
 `tests/MavLink.Net.TestKit`) do the same for every message of a dialect at once, by reflection; MavLink.Net
 tests its core, PX4 and ArduPilot dialects with them.
 

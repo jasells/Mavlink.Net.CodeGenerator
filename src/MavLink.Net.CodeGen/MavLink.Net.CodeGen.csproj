@@ -14,7 +14,7 @@
     <Description>MSBuild task that generates split-layout MavLink.Net C# from MAVLink dialect XML at build time. Generated code is committed and regenerated only when its inputs change. Requires Python 3 on machines that regenerate.</Description>
     <PackageTags>mavlink;codegen;msbuild;dialect</PackageTags>
     <Authors>MavLink.Net contributors</Authors>
-    <RepositoryUrl>https://xdevapps.visualstudio.com/DefaultCollection/MavLink.Net/_git/CodeGenerator.Task</RepositoryUrl>
+    <RepositoryUrl>https://dev.azure.com/xdevapps/MavLink.Net/_git/CodeGenerator.Task</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
 
     <!-- The task DLL is MIT. The bundled pymavlink generator files (tools/pymavlink) are GPL-3.0-or-later;
