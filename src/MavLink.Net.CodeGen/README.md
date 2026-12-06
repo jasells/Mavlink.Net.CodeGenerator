@@ -9,7 +9,7 @@ Latest build: [![NuGet pre-release](https://img.shields.io/nuget/vpre/MavLink.Ne
 Alpha builds: [Mavlink.Net feed](https://dev.azure.com/xdevapps/MavLink.Net/_artifacts/feed/Mavlink.Net/NuGet/MavLink.Net.CodeGen)
 (NuGet source `https://pkgs.dev.azure.com/xdevapps/MavLink.Net/_packaging/Mavlink.Net/nuget/v3/index.json`)
 
-Build status: [![Build status](https://dev.azure.com/xdevapps/MavLink.Net/_apis/build/status/MavLink.Net-CI?branchName=dev)](https://dev.azure.com/xdevapps/MavLink.Net/_build/latest?definitionId=159&branchName=dev)
+Build status: [![Build status](https://dev.azure.com/xdevapps/MavLink.Net/_apis/build/status/MavLink.Net.CodeGen-CI?branchName=dev)](https://dev.azure.com/xdevapps/MavLink.Net/_build/latest?definitionId=159&branchName=dev)
 
 Tests: [![PR validation](https://dev.azure.com/xdevapps/MavLink.Net/_apis/build/status/CodeGen-PR%20validation?branchName=master)](https://dev.azure.com/xdevapps/MavLink.Net/_build/latest?definitionId=157&branchName=master) [![Tests](https://img.shields.io/azure-devops/tests/xdevapps/MavLink.Net/157)](https://dev.azure.com/xdevapps/MavLink.Net/_build/latest?definitionId=157) [![Coverage](https://img.shields.io/azure-devops/coverage/xdevapps/MavLink.Net/157)](https://dev.azure.com/xdevapps/MavLink.Net/_build/latest?definitionId=157)
 

@@ -9,17 +9,55 @@ Latest build: [![NuGet pre-release](https://img.shields.io/nuget/vpre/MavLink.Ne
 Alpha builds: [Mavlink.Net feed](https://dev.azure.com/xdevapps/MavLink.Net/_artifacts/feed/Mavlink.Net/NuGet/MavLink.Net.CodeGen)
 (NuGet source `https://pkgs.dev.azure.com/xdevapps/MavLink.Net/_packaging/Mavlink.Net/nuget/v3/index.json`)
 
-Build status: [![Build status](https://dev.azure.com/xdevapps/MavLink.Net/_apis/build/status/MavLink.Net-CI?branchName=dev)](https://dev.azure.com/xdevapps/MavLink.Net/_build/latest?definitionId=159&branchName=dev)
+Build status: [![Build status](https://dev.azure.com/xdevapps/MavLink.Net/_apis/build/status/MavLink.Net.CodeGen-CI?branchName=dev)](https://dev.azure.com/xdevapps/MavLink.Net/_build/latest?definitionId=159&branchName=dev)
 
 Tests: [![PR validation](https://dev.azure.com/xdevapps/MavLink.Net/_apis/build/status/CodeGen-PR%20validation?branchName=master)](https://dev.azure.com/xdevapps/MavLink.Net/_build/latest?definitionId=157&branchName=master) [![Tests](https://img.shields.io/azure-devops/tests/xdevapps/MavLink.Net/157)](https://dev.azure.com/xdevapps/MavLink.Net/_build/latest?definitionId=157) [![Coverage](https://img.shields.io/azure-devops/coverage/xdevapps/MavLink.Net/157)](https://dev.azure.com/xdevapps/MavLink.Net/_build/latest?definitionId=157)
 
 Source [repo](https://dev.azure.com/xdevapps/MavLink.Net/_git/CodeGenerator.Task) · GitHub [mirror](https://github.com/jasells/Mavlink.Net.CodeGenerator)
 
-The MSBuild task and NuGet package that generate [MavLink.Net](https://dev.azure.com/xdevapps/MavLink.Net/_git/MavLink.Net)
-C# from MAVLink dialect XML. MavLink.Net's own dialect packages (core, PX4/Development, ArduPilot) are
-generated with it, and so can your own dialects.
+The MSBuild task and NuGet package that generates idiomatic C# from MAVLink dialect XML for
+[MavLink.Net](https://dev.azure.com/xdevapps/MavLink.Net/_git/MavLink.Net). MavLink.Net's own dialect
+packages (core, PX4/Development, ArduPilot) are generated with it, and so can your own dialects.
 
-**Using the package:** see [src/MavLink.Net.CodeGen/README.md](src/MavLink.Net.CodeGen/README.md), which
+**Why this build tool?**
+The legacy MAVLink C# code generator is a Python script whose output is not idiomatic C#, and not
+internally consistent in several ways:
+
+* Strings are left as raw `byte[]`s.
+* Many enum fields are left as numeric values instead of being typed to their enum.
+* All code is generated into a single file, which is hard to read and maintain, especially with
+  multiple dialects, and easily leads to message conflicts.
+* It lacks support for testing the generated code.
+* The serialization code is dated, and doesn't take advantage of modern C# performance features.
+
+This build task wraps an updated Python code generator that solves all of these problems.
+
+Improvements:
+
+* Zero heap allocations for serializing and deserializing messages\*, via structs and `Span<T>`.
+  Every message is a blittable struct laid out exactly as its wire payload, so it is written to a
+  `Span<byte>` and read from a `ReadOnlySpan<byte>` directly.
+* Text members are generated as `string` properties, with the code to convert to and from the wire
+  bytes. Every one also has a `<field>_span` accessor (e.g. `callsign_span`), a `Span<byte>` over the
+  bytes actually sent on the wire.
+* Enum fields are typed to their enum, so no casts are needed.
+* One file per message and one namespace per dialect XML file, so dialects don't collide, and the build
+  warns about id collisions with other dialects (MAVGEN001/002).
+* Golden test vectors from pymavlink's independent Python implementation, generated with the code
+  (`MavlinkGenerateVectors`), to prove wire compatibility.
+* Traceability of the generated code to the original dialect XML, via computed hashes saved as part of
+  the generated code (`MavlinkBuildInfo.XmlHashes`).
+
+\* As long as `string` members are not accessed. Allocation happens _only_ when reading or writing a
+message's `string` members, so if you are concerned about memory or GC, use the `<field>_span` members
+instead, which never allocate.
+
+The generated code is used with [MavLink.Net.Core](https://dev.azure.com/xdevapps/MavLink.Net/_git/MavLink.Net),
+which adds a Reactive Extensions (Rx) message bus on top: subscribe to messages by type, filter by source
+system and component, and handle async command/acknowledge exchanges with LINQ.
+
+
+**Using the package:** see [src/MavLink.Net.CodeGen/README.md](src/MavLink.Net.CodeGen/README.md) which
 is also the package's README. It lists the exact upstream commits each version bundles.
 
 ## Layout
