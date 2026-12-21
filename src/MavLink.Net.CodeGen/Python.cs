@@ -145,12 +145,103 @@ internal static class MavgenOutput
         }
 
         // mavgen's own free-form warnings, e.g. a raw text name clash reported by the C# generator.
-        if (line.StartsWith("WARNING:", StringComparison.Ordinal) && line.IndexOf("lxml", StringComparison.Ordinal) < 0)
+        if (line.StartsWith("WARNING:", StringComparison.Ordinal) && !IsNoise(line))
         {
             return new Diagnostic(false, "MAVGEN000", null, 0, line.Substring("WARNING:".Length).Trim());
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="line"/> is mavgen's notice that its own XML validation is off (no lxml, or
+    /// <c>--no-validate</c>). The task validates the XML itself, so these are never worth showing, and
+    /// must never stand in for the real error in a failure summary.
+    /// </summary>
+    public static bool IsNoise(string line)
+        => line.IndexOf("lxml", StringComparison.Ordinal) >= 0
+           || line.IndexOf("XML validation will not be performed", StringComparison.Ordinal) >= 0
+           || line.TrimStart().StartsWith("Validation skipped for", StringComparison.Ordinal);
+
+    /// <summary>
+    /// The one line that best says why mavgen failed, from its output in order (<c>IsStderr</c>, line).
+    /// </summary>
+    /// <remarks>
+    /// mavparse prints its errors (duplicate ids, names and enum values; a broken include tree) to
+    /// stdout, as <c>ERROR...</c> followed by tab-indented detail lines; Python exceptions go to stderr
+    /// and end with the exception line. So: the last <c>ERROR</c> line from either stream with its
+    /// detail, else the last meaningful stderr line, else <c>(no output)</c>.
+    /// </remarks>
+    public static string Summarize(IReadOnlyList<(bool IsStderr, string Line)> output)
+    {
+        for (int i = output.Count - 1; i >= 0; i--)
+        {
+            string line = output[i].Line.Trim();
+            if (!line.StartsWith("ERROR", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            // The detail lines follow on the same stream; the other stream's lines can arrive in between.
+            var detail = new List<string>();
+            for (int j = i + 1; j < output.Count; j++)
+            {
+                if (output[j].IsStderr != output[i].IsStderr)
+                {
+                    continue;
+                }
+
+                if (!output[j].Line.StartsWith("\t", StringComparison.Ordinal))
+                {
+                    break;
+                }
+
+                detail.Add(output[j].Line.Trim());
+            }
+
+            return detail.Count == 0 ? line : line + " " + string.Join("; ", detail);
+        }
+
+        for (int i = output.Count - 1; i >= 0; i--)
+        {
+            string line = output[i].Line.Trim();
+            if (output[i].IsStderr && line.Length > 0 && !IsNoise(line))
+            {
+                return line;
+            }
+        }
+
+        return "(no output)";
+    }
+
+    // mavparse's location formats: "... @ <file>:<line>" (enum entries), "(<file>:<line>)" (messages,
+    // fields) and "at <file>:<line>" (missing attributes, invalid values).
+    private static readonly Regex[] Locations =
+    [
+        new(@"@ (?<file>.+?):(?<line>\d+)\b", RegexOptions.CultureInvariant),
+        new(@"\((?<file>[^()]+?):(?<line>\d+)\)", RegexOptions.CultureInvariant),
+        new(@"\bat (?<file>.+?):(?<line>\d+)\b", RegexOptions.CultureInvariant),
+    ];
+
+    /// <summary>
+    /// The first file and line mavparse names in <paramref name="text"/>: the offending definition (an
+    /// "also used by" location comes after it).
+    /// </summary>
+    public static bool TryLocate(string text, out string file, out int line)
+    {
+        Match? first = null;
+        foreach (var regex in Locations)
+        {
+            var m = regex.Match(text);
+            if (m.Success && (first is null || m.Index < first.Index))
+            {
+                first = m;
+            }
+        }
+
+        file = first?.Groups["file"].Value.Trim() ?? string.Empty;
+        line = first is null ? 0 : int.Parse(first.Groups["line"].Value, System.Globalization.CultureInfo.InvariantCulture);
+        return first is not null;
     }
 
     /// <summary>A warning or error from mavgen.</summary>

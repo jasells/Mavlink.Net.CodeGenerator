@@ -33,6 +33,7 @@
                      IntermediateDirectory="$(IntermediateOutputPath)"
                      GeneratorPath="$(MavlinkGeneratorPath)"
                      IncludePaths="$(MavlinkIncludePath)"
+                     UpstreamDefinitionsDirectory="$(MavlinkUpstreamDefinitionsDir)"
                      CheckAgainst="@(_MavlinkCheckAgainst)"
                      Python="$(MavlinkPython)"
                      Force="$(MavlinkForceRegenerate)"

@@ -53,6 +53,13 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
     /// </summary>
     public ITaskItem[] CheckAgainst { get; set; } = [];
 
+    /// <summary>
+    /// Gets or sets the folder of the bundled upstream XML, whose validation problems are logged as
+    /// information rather than warnings or errors (users can't fix it). Empty for the package's own:
+    /// <c>message_definitions/v1.0</c> next to the generator.
+    /// </summary>
+    public string? UpstreamDefinitionsDirectory { get; set; }
+
     /// <summary>Gets or sets an explicit Python 3 interpreter; empty to search.</summary>
     public string? Python { get; set; }
 
@@ -107,7 +114,7 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
         }
         catch (CodeGenException ex)
         {
-            Log.LogError(null, ex.Code, null, ex.File, 0, 0, 0, 0, ex.Message);
+            Log.LogError(null, ex.Code, null, ex.File, ex.Line, 0, 0, 0, ex.Message);
         }
 
         return !Log.HasLoggedErrors;
@@ -240,6 +247,14 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
             return;
         }
 
+        // Check the XML before anything else, so mistakes are reported (all of them, at their lines) even
+        // on a machine without Python. Only here, on the regeneration path: up-to-date inputs need nothing.
+        Validate(jobs, generatorRoot);
+        if (Log.HasLoggedErrors)
+        {
+            return;
+        }
+
         bool inputsMatch = previous is not null && previous.InputsHash == inputsHash;
         const string installPython = "Install Python 3 (https://www.python.org/downloads/) or set MavlinkPython to an interpreter";
         var python = CodeGen.Python.Find(Python)
@@ -307,6 +322,48 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
         }
     }
 
+    // Logs what DialectValidator finds; a file shared by several dialects' closures is reported once.
+    private void Validate(IReadOnlyList<Job> jobs, string generatorRoot)
+    {
+        var validator = new DialectValidator(Path.Combine(generatorRoot, SchemaFile));
+        var reported = new HashSet<string>(StringComparer.Ordinal);
+
+        string upstream = Path.GetFullPath(string.IsNullOrWhiteSpace(UpstreamDefinitionsDirectory)
+            ? Path.Combine(generatorRoot, "..", "message_definitions", "v1.0")
+            : NormalizeSeparators(UpstreamDefinitionsDirectory!));
+        string upstreamPrefix = upstream.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        bool IsUpstream(string file) => Path.GetFullPath(file).StartsWith(upstreamPrefix, StringComparison.OrdinalIgnoreCase);
+
+        foreach (var job in jobs)
+        {
+            foreach (var d in validator.Validate(job.Closure, job.WireProtocol, IsUpstream))
+            {
+                if (!reported.Add($"{d.Code}|{d.File}|{d.Line}|{d.Text}"))
+                {
+                    continue;
+                }
+
+                if (d.Upstream)
+                {
+                    // The bundled upstream XML can't be fixed by the user, so not a warning or error, but
+                    // still visible at normal verbosity (see the README for the known common.xml case).
+                    Log.LogMessage(MessageImportance.Normal, "{0} (upstream, not reported as a warning): {1}({2}): {3}",
+                                   d.Code, d.File, d.Line, d.Text);
+                }
+                else if (d.IsError)
+                {
+                    Log.LogError(null, d.Code, null, d.File, d.Line, 0, 0, 0, d.Text);
+                }
+                else
+                {
+                    Log.LogWarning(null, d.Code, null, d.File, d.Line, 0, 0, 0, d.Text);
+                }
+            }
+        }
+    }
+
+    private const string SchemaFile = "pymavlink/generator/mavschema.xsd";
+
     // Returns each generated file as (path relative to the output folder, '/'-separated; full staged path).
     private IEnumerable<(string Name, string File)> Generate(Python python, Job job, string staging, string generatorRoot, string? pymavlinkCommit)
     {
@@ -329,6 +386,9 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
             "--cs-layout=split",
             "--cs-emit=" + job.Emit,
             "--output=" + outDir,
+
+            // The task has already validated the XML (DialectValidator), without needing lxml.
+            "--no-validate",
         };
 
         if (!string.IsNullOrEmpty(job.Namespace))
@@ -344,25 +404,19 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
 
         args.Add(Path.Combine(xmlDir, Path.GetFileName(job.Closure.Root)));
 
-        var stderr = new List<string>();
-        int code = python.Run(
-            args,
-            new Dictionary<string, string> { ["PYTHONPATH"] = generatorRoot },
-            line => Report(line, stagedToOriginal),
-            line =>
-            {
-                stderr.Add(line);
-                Report(line, stagedToOriginal);
-            });
+        var output = new List<(bool IsStderr, string Line)>();
+        int code = RunCapturing(python, args, generatorRoot, stagedToOriginal, output);
 
         if (code != 0)
         {
-            // One error carrying the last meaningful line (for a Python failure, the exception). The full
-            // output is already in the log at detailed verbosity.
-            string last = stderr.Select(l => l.Trim()).LastOrDefault(l => l.Length > 0) ?? "(no output)";
+            // One error carrying the line that says why (mavparse's ERROR, or a Python exception), at the
+            // file and line it names. The full output is already in the log at detailed verbosity.
+            string summary = Unstage(MavgenOutput.Summarize(output), stagedToOriginal);
+            bool located = MavgenOutput.TryLocate(summary, out string file, out int line);
             throw new CodeGenException("MAVGEN032",
-                $"mavgen failed (exit code {code}) for {Path.GetFileName(job.Closure.Root)}: {Unstage(last, stagedToOriginal)} Build with -v:d for the full output.",
-                job.Closure.Root);
+                $"mavgen failed (exit code {code}) for {Path.GetFileName(job.Closure.Root)}: {summary} Build with -v:d for the full output.",
+                located ? file : job.Closure.Root,
+                located ? line : 0);
         }
 
         IEnumerable<(string Name, string File)> vectors = [];
@@ -406,22 +460,14 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
         var args = new List<string> { "-m", "pymavlink.tools.mavgen_vectors", "--output", vectorDir };
         args.AddRange(originals.Select(f => Path.Combine(xmlDir, Path.GetFileName(f))));
 
-        var stderr = new List<string>();
-        int code = python.Run(
-            args,
-            new Dictionary<string, string> { ["PYTHONPATH"] = generatorRoot },
-            line => Report(line, stagedToOriginal),
-            line =>
-            {
-                stderr.Add(line);
-                Report(line, stagedToOriginal);
-            });
+        var output = new List<(bool IsStderr, string Line)>();
+        int code = RunCapturing(python, args, generatorRoot, stagedToOriginal, output);
 
         if (code != 0)
         {
-            string last = stderr.Select(l => l.Trim()).LastOrDefault(l => l.Length > 0) ?? "(no output)";
+            string summary = Unstage(MavgenOutput.Summarize(output), stagedToOriginal);
             throw new CodeGenException("MAVGEN033",
-                $"Golden vector generation failed (exit code {code}) for {Path.GetFileName(job.Closure.Root)}: {Unstage(last, stagedToOriginal)} Build with -v:d for the full output.",
+                $"Golden vector generation failed (exit code {code}) for {Path.GetFileName(job.Closure.Root)}: {summary} Build with -v:d for the full output.",
                 job.Closure.Root);
         }
 
@@ -524,8 +570,40 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
         return parts.Count == 0 ? string.Empty : string.Join("/", parts) + "/";
     }
 
+    // Runs a pymavlink script, logging each line as it arrives and keeping both streams, in order, for
+    // the failure summary. The two streams are read on separate threads.
+    private int RunCapturing(Python python, IEnumerable<string> args, string generatorRoot,
+                             IReadOnlyDictionary<string, string> stagedToOriginal, List<(bool IsStderr, string Line)> output)
+        => python.Run(
+            args,
+            new Dictionary<string, string> { ["PYTHONPATH"] = generatorRoot },
+            line =>
+            {
+                lock (output)
+                {
+                    output.Add((false, line));
+                }
+
+                Report(line, stagedToOriginal);
+            },
+            line =>
+            {
+                lock (output)
+                {
+                    output.Add((true, line));
+                }
+
+                Report(line, stagedToOriginal);
+            });
+
     private void Report(string line, IReadOnlyDictionary<string, string> stagedToOriginal)
     {
+        // mavgen's "Validation skipped" notices: the task validated the XML itself (DialectValidator).
+        if (MavgenOutput.IsNoise(line))
+        {
+            return;
+        }
+
         var diagnostic = MavgenOutput.Parse(line);
 
         if (diagnostic is null)
@@ -558,10 +636,17 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
         return text;
     }
 
+    // Every occurrence: a failure summary can name the same file twice (e.g. both duplicate enum entries).
     private static string Replace(string text, string oldValue, string newValue)
     {
         int index = text.IndexOf(oldValue, StringComparison.OrdinalIgnoreCase);
-        return index < 0 ? text : text.Substring(0, index) + newValue + text.Substring(index + oldValue.Length);
+        while (index >= 0)
+        {
+            text = text.Substring(0, index) + newValue + text.Substring(index + oldValue.Length);
+            index = text.IndexOf(oldValue, index + newValue.Length, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return text;
     }
 
     private void Publish(string generatedDir, BuildInfo? previous, IReadOnlyDictionary<string, string> outputs)

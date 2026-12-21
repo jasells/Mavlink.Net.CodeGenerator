@@ -123,7 +123,7 @@ internal sealed class IncludeClosure
         }
         catch (XmlException ex)
         {
-            throw new CodeGenException("MAVGEN022", $"Not valid XML: {ex.Message}", file);
+            throw new CodeGenException("MAVGEN022", $"Not valid XML: {ex.Message}", file, ex.LineNumber);
         }
 
         return includes;
@@ -154,14 +154,18 @@ internal sealed class IncludeClosure
 /// <summary>A failure with an MSBuild error code and, when known, the file it concerns.</summary>
 internal sealed class CodeGenException : Exception
 {
-    public CodeGenException(string code, string message, string? file)
+    public CodeGenException(string code, string message, string? file, int line = 0)
         : base(message)
     {
         Code = code;
         File = file;
+        Line = line;
     }
 
     public string Code { get; }
 
     public string? File { get; }
+
+    /// <summary>Gets the line in <see cref="File"/> the failure concerns; 0 when unknown.</summary>
+    public int Line { get; }
 }

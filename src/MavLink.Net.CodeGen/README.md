@@ -28,8 +28,38 @@ C# from your MAVLink dialect XML at build time.  You don't need this build tool 
   MAVGEN010 without it).  Committing the generated code is recommended, so that users of the package don't need Python 3,
   and it also makes any dialect changes more visible in PRs/git history.
 - Python is found through `py -3`, `python3` or `python` on PATH, or a per-user python.org install on
-  Windows. Set `MavlinkPython` to choose one. No Python packages are needed; if `lxml` is installed, the
-  XML is also validated against the schema.
+  Windows. Set `MavlinkPython` to choose one. No Python packages are needed (`lxml` included).
+- Before regenerating, the task checks the dialect XML itself. It reports every problem at once, each at
+  its file and line, even on a machine without Python:
+  - **Schema (MAVGEN026):** the XML must be well formed and valid against the MAVLink schema: known
+    elements in the right order, required attributes present, names made of word characters only,
+    known field types, and numbers in a supported format.
+  - **Reserved words (MAVGEN027):** enum, entry, message and field names can't be words reserved in a
+    language MAVLink generates (e.g. `class`, `return`, `int`).
+  - **Missing enums (MAVGEN028):** every `enum="..."` on a message field or a MAV_CMD `<param>` must name
+    an enum defined in the dialect or a file it includes.
+  - **Payload size (MAVGEN029):** a message's fields, extensions included, can total at most 255 bytes.
+  - **MAVLink 1 message ids (MAVGEN003, warning):** with `WireProtocol="1.0"`, a message with an id over
+    255 can't be carried, so it is not generated.
+  - **Enum value width (MAVGEN004, warning):** an enum's values must fit the type of every field that
+    uses the enum, e.g. no 4096 in an enum carried by a `uint8_t` field.
+  - **Duplicates (MAVGEN032):** duplicate message ids, message names, field names and enum names or
+    values are caught by the generator, and reported the same way, at the duplicate's line.
+
+  Problems found in the bundled upstream XML, which you can't fix, are not warnings or errors. They are
+  logged as information instead, visible at normal verbosity (`dotnet build -v:n`), as
+  `MAVGEN0xx (upstream, not reported as a warning): ...`. Which files count as upstream is set by
+  `MavlinkUpstreamDefinitionsDir`. A problem between your file and an upstream one, such as your
+  `uint8_t` field carrying an upstream enum with larger values, is still a warning in your file.
+
+  Known upstream case: in [`common.xml`](https://github.com/mavlink/mavlink/blob/master/message_definitions/v1.0/common.xml),
+  `GIMBAL_DEVICE_CAP_FLAGS_CAN_POINT_LOCATION_LOCAL` (65536) and `..._GLOBAL` (131072) don't fit
+  `GIMBAL_DEVICE_INFORMATION.cap_flags`, which is `uint16_t`. This is deliberate. Upstream commit
+  [`f81911d5`](https://github.com/mavlink/mavlink/commit/f81911d57ea9aa3fa34ff40fb1c6743c03dc9ef9)
+  ([mavlink/mavlink#2414](https://github.com/mavlink/mavlink/pull/2414), March 2026) added those flags
+  together with a 32-bit `cap_flags2` extension field that carries all of them. The legacy `cap_flags`
+  still names the same enum for backward compatibility and carries only the low 16 bits. Extension
+  fields are MAVLink 2 only, so a MAVLink 1 link only ever sees the 16-bit field.
 
 ## What this package bundles
 
@@ -246,6 +276,7 @@ tests its core, PX4 and ArduPilot dialects with them.
 | `MavlinkGenerateVectors` | `false` | Generate golden test vectors for every dialect in the project (a dialect's `GenerateVectors` overrides it). See [Golden test vectors](#golden-test-vectors). |
 | `MavlinkVectorsDir` | (empty) | Folder for the vectors, relative to the project folder (a dialect's `VectorsDir` overrides it). **Required when vectors are on.** |
 | `MavlinkCheckAgainstUpstream` | `true` | Warn (MAVGEN001/002) when a message id or MAV_CMD value is defined differently in upstream `all.xml`. Add `MavlinkCheckAgainst` items to check other XML too. |
+| `MavlinkUpstreamDefinitionsDir` | bundled `message_definitions\v1.0\` | Upstream XML: validation problems in files under it are logged as information, not warnings or errors. Set it if you include your own copy of upstream. |
 | `MavlinkGeneratorPath` | bundled `tools\` | Folder containing the `pymavlink` package, for using another generator checkout. |
 | `MavlinkRegistrationHint` | `true` | After regenerating, print the `RegisterDialect` call to add. |
 
@@ -261,9 +292,12 @@ that uses them needs no unsafe context.
 | Code | Meaning |
 |---|---|
 | MAVGEN001 / 002 | A message id / MAV_CMD value is defined differently in another dialect. Prefer an id unique across dialects. |
+| MAVGEN003 | A message id over 255 in a `WireProtocol="1.0"` dialect: MAVLink 1 can't carry it, so it is not generated. |
+| MAVGEN004 | An enum value is too large for a field that carries the enum, so it can't be sent in that field. |
 | MAVGEN010 | Inputs changed and no Python 3 was found. |
 | MAVGEN020–025 | A dialect file is missing or invalid, an include can't be found, two files share a name, or metadata is invalid (including vectors on with no `VectorsDir`/`MavlinkVectorsDir`, on a MAVLink 1 dialect, or in a folder on a different drive from `Generated\`). |
-| MAVGEN030–032 | The generator (or, with vectors on, the vector generator) is missing, timed out or failed. |
+| MAVGEN026–029 | Dialect XML fails schema validation, uses a reserved word as a name, references an enum that doesn't exist, or has a message payload over 255 bytes. |
+| MAVGEN030–032 | The generator (or, with vectors on, the vector generator) is missing, timed out or failed. MAVGEN032 carries the generator's own error (e.g. a duplicate enum value), at the line it names. |
 | MAVGEN033 | Golden vector generation failed. |
 
 ## Licensing

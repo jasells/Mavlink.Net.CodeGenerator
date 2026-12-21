@@ -26,6 +26,11 @@
     <!-- Searched for <include>d XML after the including file's folder: the bundled upstream definitions. -->
     <MavlinkIncludePath Condition="'$(MavlinkIncludePath)' == ''">$(MSBuildThisFileDirectory)..\message_definitions\v1.0\</MavlinkIncludePath>
 
+    <!-- The upstream XML, whose validation problems are logged as information rather than warnings or
+         errors (consumers can't fix it). Set it to your own copy of upstream message_definitions\v1.0\
+         if you use one. -->
+    <MavlinkUpstreamDefinitionsDir Condition="'$(MavlinkUpstreamDefinitionsDir)' == ''">$(MSBuildThisFileDirectory)..\message_definitions\v1.0\</MavlinkUpstreamDefinitionsDir>
+
     <!-- The folder holding the pymavlink package: the bundled generator. -->
     <MavlinkGeneratorPath Condition="'$(MavlinkGeneratorPath)' == ''">$(MSBuildThisFileDirectory)..\tools\</MavlinkGeneratorPath>
 

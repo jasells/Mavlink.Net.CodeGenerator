@@ -93,6 +93,7 @@ public sealed class MavlinkGenerateTests : IDisposable
             IntermediateDirectory = Path.Combine(_root, "obj"),
             GeneratorPath = GeneratorPath,
             IncludePaths = [UpstreamXml],
+            UpstreamDefinitionsDirectory = UpstreamXml,
             Python = python,
             BuildInfoNamespace = "Acme.Mavlink",
         };
@@ -907,19 +908,97 @@ public sealed class MavlinkGenerateTests : IDisposable
     }
 
     [Fact]
-    public void FailingGenerator_IsOneErrorNamingTheCause()
+    public void FailingGenerator_IsOneErrorNamingTheCause_AtItsLine()
     {
         Assert.SkipUnless(HasPython, "Python 3 not found.");
-        // A field type mavparse rejects.
-        var (task, engine) = CreateTask(WriteDialect(xml: AcmeXml.Replace("type=\"uint8_t\"", "type=\"uint9_t\"")));
+        // A duplicate field: valid against the schema, so only mavparse catches it (on stdout).
+        string xml = AcmeXml.Replace("name=\"label\"", "name=\"frame\"");
+        string dialect = WriteDialect(xml: xml);
+        var (task, engine) = CreateTask(dialect);
 
         task.Execute().ShouldBeFalse();
 
         var error = engine.Errors.ShouldHaveSingleItem();
         error.Code.ShouldBe("MAVGEN032");
         error.Message!.ShouldNotContain("\n");
-        error.Message!.ShouldContain("uint9_t");
+        error.Message!.ShouldContain("ERROR: Duplicate field frame in message ACME_STATUS");
+        error.Message!.ShouldNotContain("lxml");
+        error.File.ShouldBe(dialect, "the user's file, not the staged copy");
+        error.LineNumber.ShouldBe(LineOf(xml, "<message id=\"42778\""));
     }
+
+    [Fact]
+    public void DuplicateEnumValue_IsReportedAtTheDuplicate_NotAsTheLxmlWarning()
+    {
+        Assert.SkipUnless(HasPython, "Python 3 not found.");
+        string xml = AcmeXml.Replace(
+            """<entry value="42777" name="MAV_CMD_ACME_PING"><description>Ping.</description></entry>""",
+            """
+            <entry value="42777" name="MAV_CMD_ACME_PING"><description>Ping.</description></entry>
+                  <entry value="42777" name="MAV_CMD_ACME_PONG"><description>Pong.</description></entry>
+            """);
+        string dialect = WriteDialect(xml: xml);
+        var (task, engine) = CreateTask(dialect);
+
+        task.Execute().ShouldBeFalse();
+
+        var error = engine.Errors.ShouldHaveSingleItem();
+        error.Code.ShouldBe("MAVGEN032");
+        error.Message!.ShouldContain("Duplicate enum values");
+        error.Message!.ShouldContain("MAV_CMD_ACME_PONG");
+        error.Message!.ShouldNotContain("lxml");
+        error.Message!.ShouldNotContain("mavgen" + Path.DirectorySeparatorChar, customMessage: "both entries name the user's file, not the staged copy");
+        error.File.ShouldBe(dialect);
+        error.LineNumber.ShouldBe(LineOf(xml, "MAV_CMD_ACME_PONG"));
+    }
+
+    [Fact]
+    public void DuplicateMessageId_IsReportedByName()
+    {
+        Assert.SkipUnless(HasPython, "Python 3 not found.");
+        // 0 is HEARTBEAT in minimal.xml.
+        var (task, engine) = CreateTask(WriteDialect(xml: AcmeXml.Replace("id=\"42778\"", "id=\"0\"")));
+
+        task.Execute().ShouldBeFalse();
+
+        var error = engine.Errors.ShouldHaveSingleItem();
+        error.Code.ShouldBe("MAVGEN032");
+        error.Message!.ShouldContain("Duplicate message id 0");
+    }
+
+    [Fact]
+    public void InvalidXml_IsReportedBeforePython_AllAtOnce()
+    {
+        // No Python needed: validation runs first.
+        string xml = AcmeXml.Replace("type=\"uint8_t\"", "type=\"uint9_t\"").Replace("enum=\"MAV_FRAME\"", "enum=\"NOT_AN_ENUM\"");
+        string dialect = WriteDialect(xml: xml);
+        var (task, engine) = CreateTask(dialect, python: Path.Combine(_root, "no-such-python.exe"));
+
+        task.Execute().ShouldBeFalse();
+
+        engine.Errors.Select(e => e.Code).ShouldBe(["MAVGEN026", "MAVGEN028"], ignoreOrder: true);
+        engine.Errors.ShouldAllBe(e => e.File == dialect && e.LineNumber == LineOf(xml, "uint9_t"));
+    }
+
+    [Fact]
+    public void UpstreamFindings_AreMessages_NotWarnings()
+    {
+        // acme includes common.xml, whose GIMBAL_DEVICE_CAP_FLAGS doesn't fit its legacy uint16_t
+        // cap_flags (deliberately). Validation runs before Python, so a missing Python ends the run
+        // after it without hiding what it logged.
+        var (task, engine) = CreateTask(WriteDialect(), python: Path.Combine(_root, "no-such-python.exe"));
+
+        task.Execute();
+
+        engine.Warnings.ShouldBeEmpty();
+        engine.Errors.ShouldHaveSingleItem().Code.ShouldBe("MAVGEN010");
+        engine.Messages.ShouldContain(m => m.StartsWith("MAVGEN004 (upstream, not reported as a warning): ")
+                                           && m.Contains("common.xml(")
+                                           && m.Contains("GIMBAL_DEVICE_CAP_FLAGS.GIMBAL_DEVICE_CAP_FLAGS_CAN_POINT_LOCATION_LOCAL = 65536"));
+    }
+
+    private static int LineOf(string xml, string text)
+        => Array.FindIndex(xml.Split('\n'), l => l.Contains(text)) + 1;
 
     [Fact]
     public void IncludeClosure_FollowsIncludesTransitively_RootFirst()
@@ -953,7 +1032,8 @@ public sealed class MavlinkGenerateTests : IDisposable
     public void MavgenOutput_IgnoresOrdinaryLines_AndTheLxmlNotice()
     {
         MavgenOutput.Parse("Parsing common.xml").ShouldBeNull();
-        MavgenOutput.Parse("WARNING: Failed to import lxml module etree.").ShouldBeNull();
+        MavgenOutput.Parse("WARNING: Failed to import lxml module etree. XML validation will not be performed").ShouldBeNull();
+        MavgenOutput.Parse("WARNING: a real warning").ShouldNotBeNull().Code.ShouldBe("MAVGEN000");
     }
 
     private static string FindRepoRoot()
