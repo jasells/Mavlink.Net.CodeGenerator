@@ -169,7 +169,7 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
         string projectDir = Path.GetFullPath(string.IsNullOrWhiteSpace(ProjectDirectory) ? "." : NormalizeSeparators(ProjectDirectory!));
         string generatedDir = Path.GetFullPath(NormalizeSeparators(GeneratedDirectory));
         string[] includePaths = (IncludePaths ?? []).Select(NormalizeSeparators).ToArray();
-        var jobs = Dialects.Select(item => new Job(item, IncludeClosure.Resolve(item.ItemSpec, includePaths),
+        var jobs = Dialects.Select(item => new Job(item, IncludeClosure.Resolve(item.ItemSpec, includePaths, Job.ReadIncludeSearch(item)),
                                                    GenerateVectors, VectorsDirectory, projectDir, generatedDir)).ToList();
         if (jobs.Count == 0)
         {
@@ -760,6 +760,22 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
         public string VectorsRelative { get; } = string.Empty;
 
         public IncludeClosure Closure { get; }
+
+        /// <summary>
+        /// The item's <c>IncludeSearch</c> metadata: <c>local-first</c> (the default) or <c>path-first</c>.
+        /// Read before the closure is resolved, since it decides which files are in it.
+        /// </summary>
+        public static IncludeSearch ReadIncludeSearch(ITaskItem item)
+        {
+            string value = Metadata(item, "IncludeSearch", "local-first");
+            return value.ToLowerInvariant() switch
+            {
+                "local-first" => IncludeSearch.LocalFirst,
+                "path-first" => IncludeSearch.PathFirst,
+                _ => throw new CodeGenException("MAVGEN025",
+                         $"IncludeSearch must be 'local-first' or 'path-first', not '{value}'.", Path.GetFullPath(item.ItemSpec)),
+            };
+        }
 
         public string Emit { get; }
 

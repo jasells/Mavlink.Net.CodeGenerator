@@ -8,9 +8,15 @@ namespace MavLink.Net.CodeGen;
 /// <remarks>
 /// mavgen resolves <c>&lt;include&gt;</c> relative to the including file's folder only. A consumer's
 /// <c>acme.xml</c> includes <c>common.xml</c> from the package's bundled copy, so the closure is
-/// resolved here instead -- the including file's folder first, then each include path in order -- and
-/// staged flat for mavgen (see <see cref="Stage"/>). Flat staging means two files in one closure may not
-/// share a base name.
+/// resolved here instead -- by default the including file's folder first, then each include path in
+/// order (<see cref="IncludeSearch.LocalFirst"/>) -- and staged flat for mavgen (see <see cref="Stage"/>).
+/// Flat staging means two files in one closure may not share a base name.
+/// <para>
+/// <see cref="IncludeSearch.PathFirst"/> searches the include paths before the including file's folder.
+/// It is for a dialect file that lives next to XML it must not pick up: e.g. a <c>griffon.xml</c> shared
+/// with a firmware build, in a folder that also holds the firmware's own (older) <c>common.xml</c>, while
+/// the C# must be generated against the bundled one.
+/// </para>
 /// </remarks>
 internal sealed class IncludeClosure
 {
@@ -26,10 +32,14 @@ internal sealed class IncludeClosure
     /// Resolves the closure of <paramref name="root"/>.
     /// </summary>
     /// <param name="root"> The dialect XML file. </param>
-    /// <param name="includePaths"> Folders searched, in order, after the including file's own folder. </param>
+    /// <param name="includePaths">
+    /// Folders searched, in order, after the including file's own folder -- or before it, with
+    /// <see cref="IncludeSearch.PathFirst"/>.
+    /// </param>
+    /// <param name="search"> Whether the including file's folder or the include paths are searched first. </param>
     /// <returns> The closure. </returns>
     /// <exception cref="CodeGenException"> A file is missing, or two files share a base name. </exception>
-    public static IncludeClosure Resolve(string root, IEnumerable<string> includePaths)
+    public static IncludeClosure Resolve(string root, IEnumerable<string> includePaths, IncludeSearch search = IncludeSearch.LocalFirst)
     {
         var searchPaths = includePaths.Where(p => !string.IsNullOrWhiteSpace(p)).Select(Path.GetFullPath).ToList();
         string rootPath = Path.GetFullPath(root);
@@ -65,7 +75,7 @@ internal sealed class IncludeClosure
 
             foreach (string include in ReadIncludes(file))
             {
-                pending.Enqueue(Find(include, file, searchPaths));
+                pending.Enqueue(Find(include, file, searchPaths, search));
             }
         }
 
@@ -129,26 +139,42 @@ internal sealed class IncludeClosure
         return includes;
     }
 
-    private static string Find(string include, string includer, IReadOnlyList<string> searchPaths)
+    private static string Find(string include, string includer, IReadOnlyList<string> searchPaths, IncludeSearch search)
     {
-        var candidates = new List<string> { Path.Combine(Path.GetDirectoryName(includer)!, include) };
-        candidates.AddRange(searchPaths.Select(p => Path.Combine(p, include)));
+        string local = Path.GetDirectoryName(includer)!;
+        List<string> folders = search == IncludeSearch.PathFirst ? [.. searchPaths, local] : [local, .. searchPaths];
 
-        foreach (string candidate in candidates)
+        foreach (string folder in folders)
         {
+            string candidate = Path.Combine(folder, include);
             if (File.Exists(candidate))
             {
                 return Path.GetFullPath(candidate);
             }
         }
 
-        throw new CodeGenException("MAVGEN023",
-            $"Included file {include} not found next to {Path.GetFileName(includer)} or in MavlinkIncludePath ({string.Join("; ", searchPaths)}).",
-            includer);
+        // The folders in the order they were searched.
+        string where = search == IncludeSearch.PathFirst
+            ? $"in MavlinkIncludePath ({string.Join("; ", searchPaths)}) or next to {Path.GetFileName(includer)} (IncludeSearch=\"path-first\")"
+            : $"next to {Path.GetFileName(includer)} or in MavlinkIncludePath ({string.Join("; ", searchPaths)})";
+        throw new CodeGenException("MAVGEN023", $"Included file {include} not found {where}.", includer);
     }
 
     private static bool SamePath(string a, string b)
         => string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>
+/// Where <see cref="IncludeClosure"/> looks for an included file first: the <c>IncludeSearch</c> metadata of
+/// a <c>MavlinkDialect</c> item.
+/// </summary>
+internal enum IncludeSearch
+{
+    /// <summary><c>local-first</c>, the default: the including file's folder, then MavlinkIncludePath.</summary>
+    LocalFirst,
+
+    /// <summary><c>path-first</c>: MavlinkIncludePath, then the including file's folder.</summary>
+    PathFirst,
 }
 
 /// <summary>A failure with an MSBuild error code and, when known, the file it concerns.</summary>

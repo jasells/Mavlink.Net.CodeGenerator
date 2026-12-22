@@ -101,7 +101,7 @@ Studio write the two inner lines for you:
   generation step). Without it, nothing is generated.
 
 `acme.xml` can `<include>common.xml</include>`. Upstream definitions are bundled and searched after the
-file's own folder. Build once, then commit everything under `Generated\`: the manifest
+file's own folder (or before it, with [`IncludeSearch="path-first"`](#one-dialect-file-for-c-and-c)). Build once, then commit everything under `Generated\`: the manifest
 `Generated\MavlinkBuildInfo.g.cs` and a folder per generated dialect:
 
 ```
@@ -123,6 +123,54 @@ is call order, last one wins, similar to many IoC frameworks:
 ```csharp
 MavlinkRegistry.RegisterDialect(AcmeDialect.Instance);
 ```
+
+### One dialect file for C and C#
+
+In a repo that also generates C (or other languages) with plain mavgen, the dialect XML can be the single
+source of truth for both. The catch: mavgen finds `<include>`d files only next to the including file, so
+the shared `acme.xml` has to sit beside the `common.xml` the C build uses. That is often a fork's own,
+older copy. By default this task also looks next to the file first, so the C# would be generated against
+that copy instead of the bundled one MavLink.Net was compiled from.
+
+`IncludeSearch="path-first"` reverses the order for one dialect: `MavlinkIncludePath` (the bundled
+upstream XML by default) first, then the file's own folder. Pass the shared file with a relative path:
+
+```xml
+<MavlinkDialect Include="..\..\message_definitions\v1.0\acme.xml" Namespace="Acme.Mavlink"
+                IncludeSearch="path-first" />
+```
+
+- `<include>common.xml</include>` now resolves to the bundled `common.xml`, and the fork's copy next to
+  `acme.xml` is never read.
+- An include that exists only next to the file (e.g. your own `acme_extras.xml`) is still found there.
+- The C and C# code are then generated from the same `acme.xml`, but against different `common.xml`
+  files. The messages `acme.xml` defines are wire-identical in both, since a message's layout and
+  CRC_EXTRA come only from its own fields. Enum entries without an explicit `value` can be numbered
+  differently when merged into a different `common.xml`'s enum, so give shared entries explicit values.
+  Anything else taken from `common.xml` is only as close as the two copies are. See the next section for
+  messages defined differently in the two.
+
+### Messages your `common.xml` defines differently
+
+If your `common.xml` defines some messages differently from the bundled one (e.g. extra fields in
+`ESC_STATUS`), the C# gets the bundled definitions. To use yours in C#, put those messages in a separate
+overrides dialect:
+
+- Its XML holds only the differing messages and must **not** `<include>` `common.xml`: mavparse rejects
+  a message id defined twice in one include tree (MAVGEN032). For the same reason it can't see
+  `common.xml`'s enums, so remove `enum="..."` from those fields; the wire format doesn't change.
+- Generate it as its own dialect, e.g. in an overrides project the main project references.
+- Register it after MavLink.Net's built-in dialects. Registration is last-one-wins, so its definitions
+  replace the bundled ones:
+
+  ```csharp
+  MavlinkRegistry.RegisterDialect(AcmeOverridesDialect.Instance);
+  ```
+
+Cross-language wire tests (C# against the generated C) are what catch these differences. Golden vectors
+don't: they come from the same bundled XML as the C#.
+
+-- *TODO: provide example*
 
 ## Golden test vectors
 
@@ -262,6 +310,7 @@ tests its core, PX4 and ArduPilot dialects with them.
 | `Emit` | `root` | `root`: generate this file only; its includes come from the packages that already generate them (MavLink.Net for minimal/standard/common). `all`: also generate every included file. |
 | `Namespace` | the file's `<namespace>`, else `MavLink.Net.Dialects.<Name>` | Namespace of this file's types. Included files keep theirs, so your typed fields refer to MavLink.Net's types. |
 | `WireProtocol` | `2.0` | `2.0` or `1.0`. |
+| `IncludeSearch` | `local-first` | Where an `<include>` is looked for first. `local-first`: next to the including file, then `MavlinkIncludePath`. `path-first`: `MavlinkIncludePath` first, then next to the including file. See [One dialect file for C and C#](#one-dialect-file-for-c-and-c). |
 | `GenerateVectors` | `$(MavlinkGenerateVectors)`, which is `false` | `true` or `false`: golden vectors for this dialect. See [Golden test vectors](#golden-test-vectors). |
 | `VectorsDir` | `$(MavlinkVectorsDir)`, which is empty | Folder for this dialect's vectors, relative to the project folder. **Required when vectors are on.** |
 

@@ -16,6 +16,10 @@
                     MavLink.Net.Dialects.<Name>. Included files always keep theirs, so typed fields refer
                     to the included packages' types.
       WireProtocol  2.0 (default) or 1.0.
+      IncludeSearch local-first (default): an <include> is looked for next to the including file, then in
+                    MavlinkIncludePath. path-first: MavlinkIncludePath first, then next to the including
+                    file. For a dialect file shared with another generator (e.g. firmware C) that sits
+                    next to that build's own common.xml, so the C# uses the bundled one instead.
       GenerateVectors  true/false: overrides MavlinkGenerateVectors for this dialect.
       VectorsDir    Folder for this dialect's vectors, relative to the project; overrides MavlinkVectorsDir.
   -->

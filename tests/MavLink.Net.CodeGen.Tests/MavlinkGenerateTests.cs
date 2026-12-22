@@ -1132,6 +1132,126 @@ public sealed class MavlinkGenerateTests : IDisposable
         closure.Files.Select(Path.GetFileName).ShouldBe(["acme.xml", "common.xml", "standard.xml", "minimal.xml"]);
     }
 
+    // ---- IncludeSearch -----------------------------------------------------------------------------
+    //
+    // A dialect file shared with another generator (e.g. firmware C) can sit next to that build's own,
+    // older common.xml. IncludeSearch="path-first" makes MavlinkIncludePath (the bundled upstream XML) win.
+
+    private const string DecoyCommonXml = """
+        <?xml version="1.0"?>
+        <mavlink>
+          <messages>
+            <message id="1" name="DECOY_COMMON">
+              <description>Not upstream common.xml.</description>
+              <field type="uint8_t" name="x">X.</field>
+            </message>
+          </messages>
+        </mavlink>
+        """;
+
+    // acme.xml next to a decoy common.xml; returns acme.xml's path.
+    private string WriteDialectNextToDecoyCommon()
+    {
+        string dialect = WriteDialect();
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(dialect)!, "common.xml"), DecoyCommonXml);
+        return dialect;
+    }
+
+    private string LocalCommon => Path.Combine(_root, "defs", "common.xml");
+
+    private static string UpstreamCommon => Path.Combine(UpstreamXml, "common.xml");
+
+    [Fact]
+    public void IncludeSearch_PathFirst_PrefersTheIncludePath_OverTheIncludersFolder()
+    {
+        var closure = IncludeClosure.Resolve(WriteDialectNextToDecoyCommon(), [UpstreamXml], IncludeSearch.PathFirst);
+
+        closure.Files.ShouldContain(UpstreamCommon);
+        closure.Files.ShouldNotContain(LocalCommon, "the decoy next to the dialect is never part of the closure");
+        closure.Files.Select(Path.GetFileName).ShouldBe(["acme.xml", "common.xml", "standard.xml", "minimal.xml"]);
+    }
+
+    [Fact]
+    public void IncludeSearch_Default_IsLocalFirst_Unchanged()
+    {
+        string dialect = WriteDialectNextToDecoyCommon();
+
+        IncludeClosure.Resolve(dialect, [UpstreamXml]).Files.ShouldBe([dialect, LocalCommon]);
+        IncludeClosure.Resolve(dialect, [UpstreamXml], IncludeSearch.LocalFirst).Files.ShouldBe([dialect, LocalCommon]);
+    }
+
+    [Fact]
+    public void IncludeSearch_PathFirst_StillFindsAnIncludeThatIsOnlyNextToTheFile()
+    {
+        string dialect = WriteDialect(xml: AcmeXml.Replace("<include>common.xml</include>",
+                                                           "<include>common.xml</include>\n  <include>acme_extra.xml</include>"));
+        string extra = WriteDialect("acme_extra.xml", "<?xml version=\"1.0\"?>\n<mavlink>\n  <messages/>\n</mavlink>\n");
+
+        var closure = IncludeClosure.Resolve(dialect, [UpstreamXml], IncludeSearch.PathFirst);
+
+        closure.Files.ShouldContain(extra);
+        closure.Files.ShouldContain(UpstreamCommon);
+    }
+
+    [Fact]
+    public void IncludeSearch_PathFirst_MissingInclude_ListsTheFolders_InSearchOrder()
+    {
+        string dialect = WriteDialect(xml: AcmeXml.Replace("common.xml", "nowhere.xml"));
+
+        var ex = Should.Throw<CodeGenException>(() => IncludeClosure.Resolve(dialect, [UpstreamXml], IncludeSearch.PathFirst));
+
+        ex.Code.ShouldBe("MAVGEN023");
+        ex.Message.ShouldBe($"Included file nowhere.xml not found in MavlinkIncludePath ({UpstreamXml}) or next to acme.xml (IncludeSearch=\"path-first\").");
+    }
+
+    [Theory]
+    [InlineData("path-first", true)]
+    [InlineData("PATH-FIRST", true)]
+    [InlineData("local-first", false)]
+    [InlineData("", false)]
+    public void IncludeSearch_Metadata_DecidesWhichCommonXmlIsGeneratedAgainst(string metadata, bool upstream)
+    {
+        // The inputs manifest (logged before Python is looked for) names every XML file in the closure
+        // with its hash, so no Python is needed to see which common.xml was picked.
+        var (task, engine) = CreateTask(WriteDialectNextToDecoyCommon(), python: Path.Combine(_root, "no-such-python.exe"));
+        task.Dialects[0].SetMetadata("IncludeSearch", metadata);
+
+        task.Execute();
+
+        string expected = BuildInfo.HashText(upstream ? UpstreamCommon : LocalCommon);
+        engine.Messages.ShouldContain(m => m.Contains("xml common.xml " + expected));
+    }
+
+    [Fact]
+    public void IncludeSearch_PathFirst_GeneratesAgainstTheBundledCommon_NextToADecoy()
+    {
+        // acme.xml's field uses MAV_FRAME, which only the real common.xml defines.
+        var (localFirst, localEngine) = CreateTask(WriteDialectNextToDecoyCommon(), python: Path.Combine(_root, "no-such-python.exe"));
+        localFirst.Execute().ShouldBeFalse();
+        localEngine.Errors.ShouldContain(e => e.Code == "MAVGEN028" && e.Message!.Contains("MAV_FRAME"), "local-first picks up the decoy");
+
+        Assert.SkipUnless(HasPython, "Python 3 not found.");
+        var (pathFirst, engine) = CreateTask(WriteDialectNextToDecoyCommon());
+        pathFirst.Dialects[0].SetMetadata("IncludeSearch", "path-first");
+
+        pathFirst.Execute().ShouldBeTrue(engine.Summary);
+        File.ReadAllText(Generated(AcmeMessage)).ShouldContain("public global::MavLink.Net.Dialects.Common.MAV_FRAME frame;");
+    }
+
+    [Fact]
+    public void IncludeSearch_InvalidValue_IsAnError()
+    {
+        var (task, engine) = CreateTask(WriteDialect());
+        task.Dialects[0].SetMetadata("IncludeSearch", "upstream-first");
+
+        task.Execute().ShouldBeFalse();
+
+        var error = engine.Errors.ShouldHaveSingleItem();
+        error.Code.ShouldBe("MAVGEN025");
+        error.Message.ShouldBe("IncludeSearch must be 'local-first' or 'path-first', not 'upstream-first'.");
+        error.File.ShouldEndWith("acme.xml");
+    }
+
     [Theory]
     [InlineData("common", "Common")]
     [InlineData("ASLUAV", "Asluav")]
