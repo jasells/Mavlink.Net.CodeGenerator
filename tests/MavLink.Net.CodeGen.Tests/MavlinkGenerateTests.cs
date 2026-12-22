@@ -860,6 +860,130 @@ public sealed class MavlinkGenerateTests : IDisposable
         File.ReadAllText(Generated("MavlinkBuildInfo.g.cs")).ShouldNotContain("// output: acme.g.cs");
     }
 
+    // ---- message extensions ----------------------------------------------------------------------
+    //
+    // Fields after <extensions/> are MAVLink 2 extension fields
+    // (https://mavlink.io/en/guide/define_xml_element.html#message_extensions):
+    //  - they are sent after the base fields, in XML order, never reordered by size
+    //    (https://mavlink.io/en/guide/serialization.html#field_reordering);
+    //  - they are not part of CRC_EXTRA, so adding one doesn't break older peers
+    //    (https://mavlink.io/en/guide/serialization.html#crc_extra);
+    //  - MAVLink 1 doesn't send them, and MinPayloadLength (the base fields only) is what an older sender
+    //    sends; a receiver zero-fills the rest.
+    // The fields here are declared out of size order on purpose, in both parts, so reordering shows.
+
+    private const string ExtensionsXml = """
+        <?xml version="1.0"?>
+        <mavlink>
+          <messages>
+            <message id="200" name="ACME_EXT">
+              <description>Extensions.</description>
+              <field type="uint8_t" name="small">1 byte.</field>
+              <field type="uint32_t" name="big">4 bytes.</field>
+              <field type="uint16_t" name="mid">2 bytes.</field>
+              <extensions/>
+              <field type="uint8_t" name="ext_small">1 byte.</field>
+              <field type="uint64_t" name="ext_big">8 bytes.</field>
+              <field type="uint16_t" name="ext_mid">2 bytes.</field>
+            </message>
+          </messages>
+        </mavlink>
+        """;
+
+    private const string ExtensionsMessage = "acme_ext/mavlink_acme_ext_t.g.cs";
+
+    // Generates ExtensionsXml (or a variant) with the given wire protocol and returns the message's source.
+    private string GenerateExtensions(string wireProtocol, string xml = ExtensionsXml, string generatedDir = "Generated")
+    {
+        var (task, engine) = CreateTask(WriteDialect("acme_ext.xml", xml));
+        task.Dialects[0].SetMetadata("WireProtocol", wireProtocol);
+        task.GeneratedDirectory = Path.Combine(_root, generatedDir);
+
+        task.Execute().ShouldBeTrue(engine.Summary);
+        return File.ReadAllText(Path.Combine(_root, generatedDir, ExtensionsMessage.Replace('/', Path.DirectorySeparatorChar)));
+    }
+
+    // The struct's fields in declaration order, which is wire order (Sequential, Pack = 1).
+    private static string[] FieldsInOrder(string source)
+        => [.. System.Text.RegularExpressions.Regex.Matches(source, @"^\s*public (?:byte|sbyte|ushort|short|uint|int|ulong|long|float|double) (\w+);", System.Text.RegularExpressions.RegexOptions.Multiline)
+                                                  .Select(m => m.Groups[1].Value)];
+
+    private static int StaticInt(string source, string name)
+        => int.Parse(System.Text.RegularExpressions.Regex.Match(source, $@"public static \w+ {name} => (\d+);").Groups[1].Value);
+
+    [Fact]
+    public void Extensions_FollowTheBaseFields_InXmlOrder_OutsideTheMinimumLength()
+    {
+        Assert.SkipUnless(HasPython, "Python 3 not found.");
+
+        string source = GenerateExtensions("2.0");
+
+        // Base fields largest first; extensions after them exactly as declared (the 8-byte one is not moved up).
+        FieldsInOrder(source).ShouldBe(["big", "mid", "small", "ext_small", "ext_big", "ext_mid"]);
+        StaticInt(source, "MinPayloadLength").ShouldBe(4 + 2 + 1, "the base fields only: what MAVLink 1 or an older sender sends");
+        StaticInt(source, "PayloadLength").ShouldBe(4 + 2 + 1 + 1 + 8 + 2);
+        source.ShouldContain("Pack = 1, Size = 18)");
+    }
+
+    [Fact]
+    public void Extensions_AreNotPartOfCrcExtra()
+    {
+        Assert.SkipUnless(HasPython, "Python 3 not found.");
+
+        int withExtensions = StaticInt(GenerateExtensions("2.0"), "CrcExtra");
+
+        // The spec's calculation over the base fields only, in wire order.
+        withExtensions.ShouldBe(CrcExtra("ACME_EXT", ("uint32_t", "big"), ("uint16_t", "mid"), ("uint8_t", "small")));
+
+        // And the same message without its extension fields gets the same CRC_EXTRA, so peers with and
+        // without them still accept each other's frames.
+        string withoutXml = string.Join("\n", ExtensionsXml.Split('\n').Where(l => !l.Contains("ext_") && !l.Contains("<extensions/>")));
+        int without = StaticInt(GenerateExtensions("2.0", withoutXml, "GeneratedWithout"), "CrcExtra");
+        without.ShouldBe(withExtensions);
+    }
+
+    [Fact]
+    public void Mavlink1_LeavesExtensionFieldsOut()
+    {
+        Assert.SkipUnless(HasPython, "Python 3 not found.");
+
+        string source = GenerateExtensions("1.0");
+
+        FieldsInOrder(source).ShouldBe(["big", "mid", "small"]);
+        StaticInt(source, "PayloadLength").ShouldBe(7);
+        StaticInt(source, "MinPayloadLength").ShouldBe(7);
+        StaticInt(source, "CrcExtra").ShouldBe(StaticInt(GenerateExtensions("2.0", generatedDir: "GeneratedV2"), "CrcExtra"),
+                                               "one CRC_EXTRA for both protocols");
+    }
+
+    /// <summary>
+    /// CRC_EXTRA as the MAVLink spec defines it (https://mavlink.io/en/guide/serialization.html#crc_extra):
+    /// CRC-16/MCRF4XX over "NAME " and then "type name " for each base field in wire order (array fields
+    /// would add their length byte), folded to one byte. Written out here, independently of pymavlink.
+    /// </summary>
+    private static int CrcExtra(string message, params (string Type, string Name)[] baseFields)
+    {
+        ushort crc = 0xFFFF;
+        void Accumulate(string text)
+        {
+            foreach (byte b in System.Text.Encoding.ASCII.GetBytes(text))
+            {
+                int tmp = b ^ (crc & 0xFF);
+                tmp = (tmp ^ (tmp << 4)) & 0xFF;
+                crc = (ushort)((crc >> 8) ^ (tmp << 8) ^ (tmp << 3) ^ (tmp >> 4));
+            }
+        }
+
+        Accumulate(message + " ");
+        foreach (var (type, name) in baseFields)
+        {
+            Accumulate(type + " ");
+            Accumulate(name + " ");
+        }
+
+        return (crc & 0xFF) ^ (crc >> 8);
+    }
+
     // ---- validation ------------------------------------------------------------------------------
 
     [Fact]
