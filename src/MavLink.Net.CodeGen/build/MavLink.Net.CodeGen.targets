@@ -41,7 +41,8 @@
                      VectorsDirectory="$(MavlinkVectorsDir)"
                      ProjectDirectory="$(MSBuildProjectDirectory)"
                      BuildInfoNamespace="$(RootNamespace)"
-                     RegistrationHint="$(MavlinkRegistrationHint)">
+                     RegistrationHint="$(MavlinkRegistrationHint)"
+                     BuildInfoPublic="$(MavlinkBuildInfoPublic)">
       <Output TaskParameter="GeneratedFiles" ItemName="_MavlinkGeneratedFiles" />
     </MavlinkGenerate>
 
@@ -61,6 +62,25 @@
       <Compile Include="@(_MavlinkNewlyGenerated)" />
       <_MavlinkCompiledFullPaths Remove="@(_MavlinkCompiledFullPaths)" />
       <_MavlinkNewlyGenerated Remove="@(_MavlinkNewlyGenerated)" />
+    </ItemGroup>
+  </Target>
+
+  <!--
+    [AssemblyMetadata("PackageVersion", "<version>")], read by MavlinkBuildInfo.PackageVersion. Added in a target,
+    not at evaluation, so $(PackageVersion) is final: NuGet's default ($(Version)) and any project or command-line
+    value are in place. The SDK writes it into obj/*AssemblyInfo.cs: never committed and not a generation input,
+    so the hash gate and the committed files don't change from build to build. Nothing is written when the SDK's
+    GenerateAssemblyInfo (or GenerateAssemblyMetadataAttributes) is off; the property then returns null.
+  -->
+  <Target Name="MavlinkStampPackageVersion"
+          BeforeTargets="GetAssemblyAttributes"
+          Condition="'@(MavlinkDialect)' != '' and '$(MavlinkStampPackageVersion)' != 'false'">
+    <PropertyGroup>
+      <_MavlinkPackageVersion>$(PackageVersion)</_MavlinkPackageVersion>
+      <_MavlinkPackageVersion Condition="'$(_MavlinkPackageVersion)' == ''">$(Version)</_MavlinkPackageVersion>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(_MavlinkPackageVersion)' != ''">
+      <AssemblyMetadata Include="PackageVersion" Value="$(_MavlinkPackageVersion)" />
     </ItemGroup>
   </Target>
 

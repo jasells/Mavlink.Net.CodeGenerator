@@ -76,7 +76,7 @@ or use the bundled XML from this package.
 These are this tool-repo's `external/mavlink` and `external/pymavlink` submodule commits; a test fails if the
 table and the submodules disagree. Generated code records the SHA-256 of every XML file it was generated
 from in `MavlinkBuildInfo.XmlHashes`, so a consumer can confirm which XML a dialect library was built
-against.
+against (see [Build info](#build-info-mavlinkbuildinfo)).
 
 ## Usage
 
@@ -123,6 +123,63 @@ is call order, last one wins, similar to many IoC frameworks:
 ```csharp
 MavlinkRegistry.RegisterDialect(AcmeDialect.Instance);
 ```
+
+### Build info (`MavlinkBuildInfo`)
+
+Next to the dialect code, the task writes `Generated\MavlinkBuildInfo.g.cs`: a static class
+`MavlinkBuildInfo` in the project's `RootNamespace`, committed with the code. It records what the code was
+generated from, and which package version the assembly was built as:
+
+| Member | Value |
+|---|---|
+| `InputsHash` | Hash over every generation input: the XML files, the generator's files and the options. The build compares it with the inputs to decide whether to regenerate. |
+| `GeneratorHash` | Hash over the bundled generator's files. |
+| `XmlHashes` | SHA-256 of each XML file the code was generated from (LF-normalised), by file name. |
+| `PackageVersion` | The assembly's `$(PackageVersion)` (which defaults to `$(Version)`), stamped at build time. `null` when it isn't stamped: `MavlinkStampPackageVersion=false`, or the SDK's `GenerateAssemblyInfo` off. |
+
+`PackageVersion` is not written into the committed file. A value that changes every build would change
+the committed code and the inputs hash every build, so the hash gate would regenerate every time and a
+check that the build reproduces the committed code would always fail. Instead the build adds
+`[assembly: AssemblyMetadata("PackageVersion", "<version>")]` to the SDK's generated `AssemblyInfo.cs`
+under `obj\`, and the property reads it back.
+
+In the dialect project itself, use it directly:
+
+```csharp
+string? version = Acme.Mavlink.MavlinkBuildInfo.PackageVersion;
+```
+
+It is `internal` by default. To read it from other assemblies:
+
+1. **Make it public:** set `<MavlinkBuildInfoPublic>true</MavlinkBuildInfoPublic>`. Every assembly built
+   with this package has its own `MavlinkBuildInfo` (MavLink.Net's is `MavLink.Net.MavlinkBuildInfo`).
+   Inside a dialect project its own wins, but code that imports two of their namespaces gets an
+   ambiguous-reference error (CS0104) on the bare name. Use the full name, or an alias:
+
+   ```csharp
+   using AcmeBuildInfo = Acme.Mavlink.MavlinkBuildInfo;
+   ```
+
+2. **Expose only what you want:** a public wrapper in the dialect library, so you choose the public API:
+
+   ```csharp
+   public static class AcmeDialectInfo
+   {
+       public static string? PackageVersion => MavlinkBuildInfo.PackageVersion;
+   }
+   ```
+
+3. **Test projects:** `InternalsVisibleTo`, e.g. for checking golden vectors against `XmlHashes`.
+4. **The version only, with neither:** read the attribute from the dialect assembly:
+
+   ```csharp
+   string? version = typeof(AcmeDialect).Assembly
+       .GetCustomAttributes<AssemblyMetadataAttribute>()
+       .FirstOrDefault(a => a.Key == "PackageVersion")?.Value;
+   ```
+
+Upgrading from a package without `PackageVersion` regenerates once, on the first build after the upgrade
+(which needs Python, as any regeneration does), to write the new `MavlinkBuildInfo`. Commit the result.
 
 ### One dialect file for C and C#
 
@@ -288,7 +345,7 @@ public class AcmeVectorTests
     [Fact]
     public void Vectors_AreFromTheSameXmlAsTheCode()
     {
-        // MavlinkBuildInfo is generated (internal) in the dialect project's root namespace.
+        // MavlinkBuildInfo is internal by default, so read it by reflection here (or see "Build info").
         var hashes = (IReadOnlyDictionary<string, string>)typeof(AcmeDialect).Assembly
             .GetType("Acme.Mavlink.MavlinkBuildInfo")!.GetField("XmlHashes")!.GetValue(null)!;
 
@@ -328,6 +385,8 @@ tests its core, PX4 and ArduPilot dialects with them.
 | `MavlinkUpstreamDefinitionsDir` | bundled `message_definitions\v1.0\` | Upstream XML: validation problems in files under it are logged as information, not warnings or errors. Set it if you include your own copy of upstream. |
 | `MavlinkGeneratorPath` | bundled `tools\` | Folder containing the `pymavlink` package, for using another generator checkout. |
 | `MavlinkRegistrationHint` | `true` | After regenerating, print the `RegisterDialect` call to add. |
+| `MavlinkStampPackageVersion` | `true` | Stamp `$(PackageVersion)` into the assembly for `MavlinkBuildInfo.PackageVersion`. See [Build info](#build-info-mavlinkbuildinfo). |
+| `MavlinkBuildInfoPublic` | `false` | Generate `MavlinkBuildInfo` as `public` instead of `internal`. |
 
 The generator writes LF line endings on every OS. If you commit the generated code and check that a
 build reproduces it, add `**/Generated/** text eol=lf` to `.gitattributes`. Otherwise a Windows

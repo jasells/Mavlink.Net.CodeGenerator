@@ -97,6 +97,15 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
     /// </summary>
     public bool RegistrationHint { get; set; } = true;
 
+    /// <summary>
+    /// Gets or sets whether the generated <c>MavlinkBuildInfo</c> class is <c>public</c> rather than
+    /// <c>internal</c>, so other assemblies can read it.
+    /// </summary>
+    public bool BuildInfoPublic { get; set; }
+
+    // The first line of the inputs manifest; see Run.
+    internal const int ManifestFormat = 2;
+
     /// <summary>Gets the generated files, manifest included, for the <c>Compile</c> item group.</summary>
     [Output]
     public ITaskItem[] GeneratedFiles { get; private set; } = [];
@@ -200,8 +209,12 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
 
         // Everything that can change the output. CheckAgainst only adds warnings, so it is left out.
         // Vector lines appear only when vectors are on, so the hash is unchanged for everyone else.
-        var manifest = new StringBuilder("mavlink-net-codegen 1\n");
+        // The first line is the format of what the task itself writes (the MavlinkBuildInfo.g.cs template is
+        // C# here, not a hashed generator file): bump it when that changes, so every consumer regenerates once.
+        // 2: MavlinkBuildInfo.PackageVersion, and MavlinkBuildInfoPublic.
+        var manifest = new StringBuilder("mavlink-net-codegen ").Append(ManifestFormat).Append('\n');
         manifest.Append("generator ").Append(generatorHash).Append('\n');
+        manifest.Append("buildinfo ").Append(BuildInfoPublic ? "public" : "internal").Append('\n');
         if (vectorsHash is not null)
         {
             manifest.Append("vectors ").Append(vectorsHash).Append('\n');
@@ -304,7 +317,7 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
         Publish(generatedDir, previous, outputs);
 
         var info = new BuildInfo(inputsHash, [.. outputs.Keys.OrderBy(k => k, StringComparer.Ordinal)]);
-        info.Write(buildInfoPath, BuildInfoNamespace ?? string.Empty, [.. xmlHashes.Select(x => (x.Key, x.Value))], generatorHash);
+        info.Write(buildInfoPath, BuildInfoNamespace ?? string.Empty, [.. xmlHashes.Select(x => (x.Key, x.Value))], generatorHash, BuildInfoPublic);
 
         GeneratedFiles = [.. info.Outputs.Where(IsCode).Select(o => Item(FromManifestPath(generatedDir, o))), Item(buildInfoPath)];
         Regenerated = true;

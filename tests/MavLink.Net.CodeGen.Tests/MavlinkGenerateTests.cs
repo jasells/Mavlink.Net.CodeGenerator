@@ -860,6 +860,70 @@ public sealed class MavlinkGenerateTests : IDisposable
         File.ReadAllText(Generated("MavlinkBuildInfo.g.cs")).ShouldNotContain("// output: acme.g.cs");
     }
 
+    // ---- MavlinkBuildInfo -------------------------------------------------------------------------
+    // The MSBuild side (the version stamp, the value at run time) is in MsBuildIntegrationTests.
+
+    [Fact]
+    public void BuildInfo_IsInternal_WithAPackageVersionMember()
+    {
+        Assert.SkipUnless(HasPython, "Python 3 not found.");
+        var (task, engine) = CreateTask(WriteDialect());
+
+        task.Execute().ShouldBeTrue(engine.Summary);
+
+        string buildInfo = File.ReadAllText(Generated("MavlinkBuildInfo.g.cs"));
+        buildInfo.ShouldContain("internal static class MavlinkBuildInfo");
+        buildInfo.ShouldContain("public static string? PackageVersion { get; } = ReadPackageVersion();");
+        buildInfo.ShouldContain("#nullable enable", customMessage: "string? needs a nullable context in an auto-generated file");
+        buildInfo.ShouldNotContain("using ", customMessage: "no usings: consumers may have implicit usings off");
+    }
+
+    [Fact]
+    public void BuildInfoPublic_EmitsAPublicClass_AndIsAnInput()
+    {
+        Assert.SkipUnless(HasPython, "Python 3 not found.");
+        string dialect = WriteDialect();
+        CreateTask(dialect).Task.Execute().ShouldBeTrue();
+        string internalHash = BuildInfo.TryRead(Generated("MavlinkBuildInfo.g.cs"))!.InputsHash;
+
+        var (task, engine) = CreateTask(dialect);
+        task.BuildInfoPublic = true;
+        task.Execute().ShouldBeTrue(engine.Summary);
+
+        task.Regenerated.ShouldBeTrue("switching it regenerates");
+        BuildInfo.TryRead(Generated("MavlinkBuildInfo.g.cs"))!.InputsHash.ShouldNotBe(internalHash);
+        File.ReadAllText(Generated("MavlinkBuildInfo.g.cs")).ShouldContain("public static class MavlinkBuildInfo");
+    }
+
+    [Fact]
+    public void ManifestFromAnOlderFormat_Regenerates()
+    {
+        Assert.SkipUnless(HasPython, "Python 3 not found.");
+        // Committed code from a package before MavlinkBuildInfo.PackageVersion: its manifest (format 1) had
+        // no "buildinfo" line, so its inputs hash differs for the same XML and upgrading regenerates once,
+        // picking up the new template, even though no generator file changed.
+        string dialect = WriteDialect();
+        var (first, firstEngine) = CreateTask(dialect);
+        first.Execute().ShouldBeTrue(firstEngine.Summary);
+
+        const string prefix = "MAVLink code generation inputs:\n";
+        string current = firstEngine.Messages.Single(m => m.StartsWith(prefix)).Substring(prefix.Length);
+        current.ShouldStartWith($"mavlink-net-codegen {MavlinkGenerate.ManifestFormat}\n");
+        string format1 = current.Replace($"mavlink-net-codegen {MavlinkGenerate.ManifestFormat}\n", "mavlink-net-codegen 1\n")
+                                .Replace("buildinfo internal\n", string.Empty);
+
+        string buildInfoPath = Generated("MavlinkBuildInfo.g.cs");
+        string written = File.ReadAllText(buildInfoPath);
+        File.WriteAllText(buildInfoPath, written.Replace(BuildInfo.TryRead(buildInfoPath)!.InputsHash, BuildInfo.HashString(format1))
+                                                .Replace("    public static string? PackageVersion", "    // (older template)"));
+
+        var (task, engine) = CreateTask(dialect);
+        task.Execute().ShouldBeTrue(engine.Summary);
+
+        task.Regenerated.ShouldBeTrue();
+        File.ReadAllText(buildInfoPath).ShouldBe(written, "the current template, as a fresh generation writes it");
+    }
+
     // ---- message extensions ----------------------------------------------------------------------
     //
     // Fields after <extensions/> are MAVLink 2 extension fields

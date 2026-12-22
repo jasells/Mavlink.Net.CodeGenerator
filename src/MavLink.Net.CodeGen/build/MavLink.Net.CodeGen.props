@@ -64,6 +64,14 @@
     <!-- After regenerating, remind the project to call MavlinkRegistry.RegisterDialect(...). -->
     <MavlinkRegistrationHint Condition="'$(MavlinkRegistrationHint)' == ''">true</MavlinkRegistrationHint>
 
+    <!-- Stamp $(PackageVersion) into the assembly as [AssemblyMetadata("PackageVersion", ...)], which
+         MavlinkBuildInfo.PackageVersion reads. It goes in the SDK's generated AssemblyInfo under obj/, not in
+         the committed code, so it never changes the hash gate. -->
+    <MavlinkStampPackageVersion Condition="'$(MavlinkStampPackageVersion)' == ''">true</MavlinkStampPackageVersion>
+
+    <!-- Generate MavlinkBuildInfo as public instead of internal, so other assemblies can read it. -->
+    <MavlinkBuildInfoPublic Condition="'$(MavlinkBuildInfoPublic)' == ''">false</MavlinkBuildInfoPublic>
+
     <!-- Generated payload structs declare fixed buffers. Code that uses them needs no unsafe context. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
