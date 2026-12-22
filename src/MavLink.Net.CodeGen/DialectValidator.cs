@@ -76,7 +76,7 @@ internal sealed class DialectValidator
     /// one is reported in the user's.
     /// </param>
     /// <returns> Errors and warnings. </returns>
-    public IReadOnlyList<Diagnostic> Validate(IncludeClosure closure, string wireProtocol, Func<string, bool>? isUpstream = null)
+    public IReadOnlyList<Diagnostic> Validate(IncludeFileResolver closure, string wireProtocol, Func<string, bool>? isUpstream = null)
     {
         isUpstream ??= _ => false;
         var diagnostics = new List<Diagnostic>();

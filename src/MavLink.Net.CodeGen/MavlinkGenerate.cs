@@ -169,7 +169,7 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
         string projectDir = Path.GetFullPath(string.IsNullOrWhiteSpace(ProjectDirectory) ? "." : NormalizeSeparators(ProjectDirectory!));
         string generatedDir = Path.GetFullPath(NormalizeSeparators(GeneratedDirectory));
         string[] includePaths = (IncludePaths ?? []).Select(NormalizeSeparators).ToArray();
-        var jobs = Dialects.Select(item => new Job(item, IncludeClosure.Resolve(item.ItemSpec, includePaths, Job.ReadIncludeSearch(item)),
+        var jobs = Dialects.Select(item => new Job(item, IncludeFileResolver.Resolve(item.ItemSpec, includePaths, Job.ReadIncludeSearch(item)),
                                                    GenerateVectors, VectorsDirectory, projectDir, generatedDir)).ToList();
         if (jobs.Count == 0)
         {
@@ -701,7 +701,7 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
 
     private sealed class Job
     {
-        public Job(ITaskItem item, IncludeClosure closure, bool vectorsByDefault, string? vectorsDirByDefault,
+        public Job(ITaskItem item, IncludeFileResolver closure, bool vectorsByDefault, string? vectorsDirByDefault,
                    string projectDir, string generatedDir)
         {
             Closure = closure;
@@ -759,7 +759,7 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
         /// </summary>
         public string VectorsRelative { get; } = string.Empty;
 
-        public IncludeClosure Closure { get; }
+        public IncludeFileResolver Closure { get; }
 
         /// <summary>
         /// The item's <c>IncludeSearch</c> metadata: <c>local-first</c> (the default) or <c>path-first</c>.

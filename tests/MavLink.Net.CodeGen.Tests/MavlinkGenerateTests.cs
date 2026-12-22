@@ -1125,9 +1125,9 @@ public sealed class MavlinkGenerateTests : IDisposable
         => Array.FindIndex(xml.Split('\n'), l => l.Contains(text)) + 1;
 
     [Fact]
-    public void IncludeClosure_FollowsIncludesTransitively_RootFirst()
+    public void IncludeFileResolver_FollowsIncludesTransitively_RootFirst()
     {
-        var closure = IncludeClosure.Resolve(WriteDialect(), [UpstreamXml]);
+        var closure = IncludeFileResolver.Resolve(WriteDialect(), [UpstreamXml]);
 
         closure.Files.Select(Path.GetFileName).ShouldBe(["acme.xml", "common.xml", "standard.xml", "minimal.xml"]);
     }
@@ -1164,7 +1164,7 @@ public sealed class MavlinkGenerateTests : IDisposable
     [Fact]
     public void IncludeSearch_PathFirst_PrefersTheIncludePath_OverTheIncludersFolder()
     {
-        var closure = IncludeClosure.Resolve(WriteDialectNextToDecoyCommon(), [UpstreamXml], IncludeSearch.PathFirst);
+        var closure = IncludeFileResolver.Resolve(WriteDialectNextToDecoyCommon(), [UpstreamXml], IncludeSearch.PathFirst);
 
         closure.Files.ShouldContain(UpstreamCommon);
         closure.Files.ShouldNotContain(LocalCommon, "the decoy next to the dialect is never part of the closure");
@@ -1176,8 +1176,8 @@ public sealed class MavlinkGenerateTests : IDisposable
     {
         string dialect = WriteDialectNextToDecoyCommon();
 
-        IncludeClosure.Resolve(dialect, [UpstreamXml]).Files.ShouldBe([dialect, LocalCommon]);
-        IncludeClosure.Resolve(dialect, [UpstreamXml], IncludeSearch.LocalFirst).Files.ShouldBe([dialect, LocalCommon]);
+        IncludeFileResolver.Resolve(dialect, [UpstreamXml]).Files.ShouldBe([dialect, LocalCommon]);
+        IncludeFileResolver.Resolve(dialect, [UpstreamXml], IncludeSearch.LocalFirst).Files.ShouldBe([dialect, LocalCommon]);
     }
 
     [Fact]
@@ -1187,7 +1187,7 @@ public sealed class MavlinkGenerateTests : IDisposable
                                                            "<include>common.xml</include>\n  <include>acme_extra.xml</include>"));
         string extra = WriteDialect("acme_extra.xml", "<?xml version=\"1.0\"?>\n<mavlink>\n  <messages/>\n</mavlink>\n");
 
-        var closure = IncludeClosure.Resolve(dialect, [UpstreamXml], IncludeSearch.PathFirst);
+        var closure = IncludeFileResolver.Resolve(dialect, [UpstreamXml], IncludeSearch.PathFirst);
 
         closure.Files.ShouldContain(extra);
         closure.Files.ShouldContain(UpstreamCommon);
@@ -1198,7 +1198,7 @@ public sealed class MavlinkGenerateTests : IDisposable
     {
         string dialect = WriteDialect(xml: AcmeXml.Replace("common.xml", "nowhere.xml"));
 
-        var ex = Should.Throw<CodeGenException>(() => IncludeClosure.Resolve(dialect, [UpstreamXml], IncludeSearch.PathFirst));
+        var ex = Should.Throw<CodeGenException>(() => IncludeFileResolver.Resolve(dialect, [UpstreamXml], IncludeSearch.PathFirst));
 
         ex.Code.ShouldBe("MAVGEN023");
         ex.Message.ShouldBe($"Included file nowhere.xml not found in MavlinkIncludePath ({UpstreamXml}) or next to acme.xml (IncludeSearch=\"path-first\").");

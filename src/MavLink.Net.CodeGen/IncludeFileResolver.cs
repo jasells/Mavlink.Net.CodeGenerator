@@ -18,9 +18,9 @@ namespace MavLink.Net.CodeGen;
 /// the C# must be generated against the bundled one.
 /// </para>
 /// </remarks>
-internal sealed class IncludeClosure
+internal sealed class IncludeFileResolver
 {
-    private IncludeClosure(IReadOnlyList<string> files) => Files = files;
+    private IncludeFileResolver(IReadOnlyList<string> files) => Files = files;
 
     /// <summary>Gets the closure, root first, then includes in first-seen order. Full paths.</summary>
     public IReadOnlyList<string> Files { get; }
@@ -39,7 +39,7 @@ internal sealed class IncludeClosure
     /// <param name="search"> Whether the including file's folder or the include paths are searched first. </param>
     /// <returns> The closure. </returns>
     /// <exception cref="CodeGenException"> A file is missing, or two files share a base name. </exception>
-    public static IncludeClosure Resolve(string root, IEnumerable<string> includePaths, IncludeSearch search = IncludeSearch.LocalFirst)
+    public static IncludeFileResolver Resolve(string root, IEnumerable<string> includePaths, IncludeSearch search = IncludeSearch.LocalFirst)
     {
         var searchPaths = includePaths.Where(p => !string.IsNullOrWhiteSpace(p)).Select(Path.GetFullPath).ToList();
         string rootPath = Path.GetFullPath(root);
@@ -79,7 +79,7 @@ internal sealed class IncludeClosure
             }
         }
 
-        return new IncludeClosure(ordered);
+        return new IncludeFileResolver(ordered);
     }
 
     /// <summary>
@@ -165,7 +165,7 @@ internal sealed class IncludeClosure
 }
 
 /// <summary>
-/// Where <see cref="IncludeClosure"/> looks for an included file first: the <c>IncludeSearch</c> metadata of
+/// Where <see cref="IncludeFileResolver"/> looks for an included file first: the <c>IncludeSearch</c> metadata of
 /// a <c>MavlinkDialect</c> item.
 /// </summary>
 internal enum IncludeSearch

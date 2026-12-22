@@ -48,7 +48,7 @@ public sealed class DialectValidatorTests : IDisposable
     {
         string path = Path.Combine(_root, "acme.xml");
         File.WriteAllText(path, xml);
-        return Validator.Validate(IncludeClosure.Resolve(path, []), wireProtocol);
+        return Validator.Validate(IncludeFileResolver.Resolve(path, []), wireProtocol);
     }
 
     private static int LineOf(string xml, string text)
@@ -68,7 +68,7 @@ public sealed class DialectValidatorTests : IDisposable
         var found = new List<string>();
         foreach (string file in Directory.GetFiles(UpstreamXml, "*.xml"))
         {
-            var closure = IncludeClosure.Resolve(file, []);
+            var closure = IncludeFileResolver.Resolve(file, []);
             found.AddRange(Validator.Validate(closure, "2.0").Select(d => $"{Path.GetFileName(d.File)}: {d.Code}: {d.Text}"));
         }
 
@@ -84,7 +84,7 @@ public sealed class DialectValidatorTests : IDisposable
     public void FindingsInUpstreamFiles_AreMarkedUpstream()
     {
         var found = Directory.GetFiles(UpstreamXml, "*.xml")
-                             .SelectMany(file => Validator.Validate(IncludeClosure.Resolve(file, []), "2.0", IsUpstream))
+                             .SelectMany(file => Validator.Validate(IncludeFileResolver.Resolve(file, []), "2.0", IsUpstream))
                              .ToList();
 
         found.ShouldNotBeEmpty("the known gimbal flags case");
@@ -100,7 +100,7 @@ public sealed class DialectValidatorTests : IDisposable
         string path = Path.Combine(_root, "acme.xml");
         File.WriteAllText(path, xml);
 
-        var d = Validator.Validate(IncludeClosure.Resolve(path, [UpstreamXml]), "2.0", IsUpstream).Where(x => !x.Upstream).ShouldHaveSingleItem();
+        var d = Validator.Validate(IncludeFileResolver.Resolve(path, [UpstreamXml]), "2.0", IsUpstream).Where(x => !x.Upstream).ShouldHaveSingleItem();
         d.Code.ShouldBe("MAVGEN004");
         d.File.ShouldBe(path);
         d.Line.ShouldBe(LineOf(xml, "MAV_SYS_STATUS_SENSOR"));
@@ -189,7 +189,7 @@ public sealed class DialectValidatorTests : IDisposable
         File.WriteAllText(path, Dialect().Replace("<mavlink>", "<mavlink>\n  <include>common.xml</include>")
                                          .Replace("enum=\"ACME_MODE\"", "enum=\"MAV_FRAME\""));
 
-        Validator.Validate(IncludeClosure.Resolve(path, [UpstreamXml]), "2.0", IsUpstream).Where(d => !d.Upstream).ShouldBeEmpty();
+        Validator.Validate(IncludeFileResolver.Resolve(path, [UpstreamXml]), "2.0", IsUpstream).Where(d => !d.Upstream).ShouldBeEmpty();
     }
 
     [Theory]
