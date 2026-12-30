@@ -211,7 +211,7 @@ public sealed class MavlinkGenerateTests : IDisposable
         error.Message.ShouldNotBeNull().ShouldContain("MavlinkForceRegenerate", customMessage: "nothing changed, so the error names the real reason");
     }
 
-    // ---- golden vectors (MavlinkGenerateVectors / MavlinkVectorsDir) -----------------------------------
+    // ---- reference vectors (MavlinkGenerateVectors / MavlinkVectorsDir) -----------------------------------
 
     // Relative to the project folder (_root), as a user would write it: outside the generated folder.
     private const string VectorsFolder = "tests/vectors";

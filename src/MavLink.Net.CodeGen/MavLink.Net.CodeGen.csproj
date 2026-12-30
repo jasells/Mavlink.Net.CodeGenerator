@@ -73,7 +73,7 @@
           Pack="true" PackagePath="tools\pymavlink\generator" Visible="false" />
     <None Include="$(_PymavlinkSource)tools\__init__.py;$(_PymavlinkSource)tools\mavgen.py" Pack="true" PackagePath="tools\pymavlink\tools" Visible="false" />
 
-    <!-- Golden vectors (MavlinkGenerateVectors): pymavlink's Python generator and the vector script.
+    <!-- Reference vectors (MavlinkGenerateVectors): pymavlink's Python generator and the vector script.
          MavlinkGenerate.VectorGeneratorFiles; standard library only (the generated code's fastcrc is optional). -->
     <None Include="$(_PymavlinkSource)generator\mavgen_python.py;$(_PymavlinkSource)generator\mavtemplate.py" Pack="true" PackagePath="tools\pymavlink\generator" Visible="false" />
     <None Include="$(_PymavlinkSource)tools\mavgen_vectors.py" Pack="true" PackagePath="tools\pymavlink\tools" Visible="false" />
@@ -83,7 +83,7 @@
   </ItemGroup>
 
   <!--
-    tools/pymavlink/COMMIT: the pymavlink commit the bundled files come from, written into every golden
+    tools/pymavlink/COMMIT: the pymavlink commit the bundled files come from, written into every reference
     vector file the task generates (MavlinkGenerate.CommitFile). Read from the submodule at pack time, in
     the same form mavgen_vectors.py itself records: the hash, plus " (with uncommitted changes)" if dirty.
 
@@ -111,7 +111,7 @@
       <Output TaskParameter="ConsoleOutput" PropertyName="_PymavlinkDirty" />
     </Exec>
     <Warning Condition="'$(_PymavlinkDirty)' != ''"
-             Text="Bundled pymavlink files differ from commit $(_PymavlinkCommit), so the package records it as '(with uncommitted changes)' and every golden vector generated with it says so: $(_PymavlinkDirty)" />
+             Text="Bundled pymavlink files differ from commit $(_PymavlinkCommit), so the package records it as '(with uncommitted changes)' and every reference vector generated with it says so: $(_PymavlinkDirty)" />
     <PropertyGroup>
       <_PymavlinkCommit Condition="'$(_PymavlinkDirty)' != ''">$(_PymavlinkCommit) (with uncommitted changes)</_PymavlinkCommit>
     </PropertyGroup>

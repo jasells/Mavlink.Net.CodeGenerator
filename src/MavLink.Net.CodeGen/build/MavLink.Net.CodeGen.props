@@ -51,7 +51,7 @@
          Needs Python 3, as any regeneration does. See the README. -->
     <MavlinkForceRegenerate Condition="'$(MavlinkForceRegenerate)' == ''">false</MavlinkForceRegenerate>
 
-    <!-- Golden test vectors: off by default. When on, <dialect>.v2.json is written for each generated XML file,
+    <!-- Reference vectors: off by default. When on, <dialect>.v2.json is written for each generated XML file,
          from pymavlink's own Python implementation of the same XML, together with the code and behind the same
          hash gate. A dialect's GenerateVectors="true|false" metadata overrides this. MAVLink 2 only. -->
     <MavlinkGenerateVectors Condition="'$(MavlinkGenerateVectors)' == ''">false</MavlinkGenerateVectors>

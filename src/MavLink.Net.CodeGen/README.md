@@ -71,7 +71,7 @@ or use the bundled XML from this package.
 | Component | Package folder | Source | Commit | Date |
 |---|---|---|---|---|
 | MAVLink XML | `message_definitions/v1.0` | [mavlink/mavlink](https://github.com/mavlink/mavlink) | [`ecb6b2cb2e3cd6b257731709a6f7f643a847bde5`](https://github.com/mavlink/mavlink/commit/ecb6b2cb2e3cd6b257731709a6f7f643a847bde5) | 2026-11-26 |
-| Generator (C# path of pymavlink) | `tools/pymavlink` | [jasells/pymavlink](https://github.com/jasells/pymavlink), branch `mavlink-net/split-layout`, a fork of [ArduPilot/pymavlink](https://github.com/ArduPilot/pymavlink) | [`74f8e50d32ea75e0c87fcf076bd98fb16c8ceb26`](https://github.com/jasells/pymavlink/commit/74f8e50d32ea75e0c87fcf076bd98fb16c8ceb26) | 2026-11-28 |
+| Generator (C# path of pymavlink) | `tools/pymavlink` | [jasells/pymavlink](https://github.com/jasells/pymavlink), branch `mavlink-net/split-layout`, a fork of [ArduPilot/pymavlink](https://github.com/ArduPilot/pymavlink) | [`13e69f0d0e755e500cf77744c1d9918635cabb66`](https://github.com/jasells/pymavlink/commit/13e69f0d0e755e500cf77744c1d9918635cabb66) | 2026-12-30 |
 
 These are this tool-repo's `external/mavlink` and `external/pymavlink` submodule commits; a test fails if the
 table and the submodules disagree. Generated code records the SHA-256 of every XML file it was generated
@@ -169,7 +169,7 @@ It is `internal` by default. To read it from other assemblies:
    }
    ```
 
-3. **Test projects:** `InternalsVisibleTo`, e.g. for checking golden vectors against `XmlHashes`.
+3. **Test projects:** `InternalsVisibleTo`, e.g. for checking reference vectors against `XmlHashes`.
 4. **The version only, with neither:** read the attribute from the dialect assembly:
 
    ```csharp
@@ -224,18 +224,20 @@ overrides dialect:
   MavlinkRegistry.RegisterDialect(AcmeOverridesDialect.Instance);
   ```
 
-Cross-language wire tests (C# against the generated C) are what catch these differences. Golden vectors
+Cross-language wire tests (C# against the generated C) are what catch these differences. Reference vectors
 don't: they come from the same bundled XML as the C#.
 
 -- *TODO: provide example*
 
-## Golden test vectors
+## Pymavlink reference vectors
 
 Generated code can be wrong in ways that still compile: a field out of wire order, a wrong CRC_EXTRA, a
-payload truncated differently from other implementations. Golden vectors catch that. For every message a
+payload truncated differently from other implementations. Reference vectors catch that. For every message a
 dialect defines they hold four payloads (`zeros`, `max`, `random`, `trailing`) and the exact MAVLink 2
 frame **pymavlink's own Python implementation** produces for each, so they are independent of the C#
 under test. Any language's generated code can be checked against the same files.
+
+(Older notes and releases call these "golden vectors". They are the same files.)
 
 **Vectors are off by default.** To turn them on for a dialect, set `GenerateVectors` and say where they
 go with `VectorsDir`, on the dialect's `MavlinkDialect` item:
@@ -354,7 +356,7 @@ public class AcmeVectorTests
 }
 ```
 
-Add a theory like the first for each message. MavLink.Net's own test helpers (`GoldenVectors`,
+Add a theory like the first for each message. MavLink.Net's own test helpers (`PymavlinkVectors`,
 `DialectConformance` in the
 [MavLink.Net repo](https://dev.azure.com/xdevapps/MavLink.Net/_git/MavLink.Net)'s
 `tests/MavLink.Net.TestKit`) do the same for every message of a dialect at once, by reflection; MavLink.Net
@@ -368,7 +370,7 @@ tests its core, PX4 and ArduPilot dialects with them.
 | `Namespace` | the file's `<namespace>`, else `MavLink.Net.Dialects.<Name>` | Namespace of this file's types. Included files keep theirs, so your typed fields refer to MavLink.Net's types. |
 | `WireProtocol` | `2.0` | `2.0` or `1.0`. |
 | `IncludeSearch` | `local-first` | Where an `<include>` is looked for first. `local-first`: next to the including file, then `MavlinkIncludePath`. `path-first`: `MavlinkIncludePath` first, then next to the including file. See [One dialect file for C and C#](#one-dialect-file-for-c-and-c). |
-| `GenerateVectors` | `$(MavlinkGenerateVectors)`, which is `false` | `true` or `false`: golden vectors for this dialect. See [Golden test vectors](#golden-test-vectors). |
+| `GenerateVectors` | `$(MavlinkGenerateVectors)`, which is `false` | `true` or `false`: reference vectors for this dialect. See [Pymavlink reference vectors](#pymavlink-reference-vectors). |
 | `VectorsDir` | `$(MavlinkVectorsDir)`, which is empty | Folder for this dialect's vectors, relative to the project folder. **Required when vectors are on.** |
 
 ### Properties
@@ -379,7 +381,7 @@ tests its core, PX4 and ArduPilot dialects with them.
 | `MavlinkIncludePath` | bundled `message_definitions\v1.0\` | Folders searched for `<include>`d XML. |
 | `MavlinkPython` | (search) | Python 3 interpreter. |
 | `MavlinkForceRegenerate` | `false` | Regenerate even when the inputs are unchanged. Needs Python 3. For checking that a machine reproduces the committed code: build with `-p:MavlinkForceRegenerate=true`, then fail if `git status --porcelain` lists anything under `Generated` (it reports new files too, which `git diff` does not). |
-| `MavlinkGenerateVectors` | `false` | Generate golden test vectors for every dialect in the project (a dialect's `GenerateVectors` overrides it). See [Golden test vectors](#golden-test-vectors). |
+| `MavlinkGenerateVectors` | `false` | Generate reference vectors for every dialect in the project (a dialect's `GenerateVectors` overrides it). See [Pymavlink reference vectors](#pymavlink-reference-vectors). |
 | `MavlinkVectorsDir` | (empty) | Folder for the vectors, relative to the project folder (a dialect's `VectorsDir` overrides it). **Required when vectors are on.** |
 | `MavlinkCheckAgainstUpstream` | `true` | Warn (MAVGEN001/002) when a message id or MAV_CMD value is defined differently in upstream `all.xml`. Add `MavlinkCheckAgainst` items to check other XML too. |
 | `MavlinkUpstreamDefinitionsDir` | bundled `message_definitions\v1.0\` | Upstream XML: validation problems in files under it are logged as information, not warnings or errors. Set it if you include your own copy of upstream. |
@@ -406,12 +408,12 @@ that uses them needs no unsafe context.
 | MAVGEN020–025 | A dialect file is missing or invalid, an include can't be found, two files share a name, or metadata is invalid (including vectors on with no `VectorsDir`/`MavlinkVectorsDir`, on a MAVLink 1 dialect, or in a folder on a different drive from `Generated\`). |
 | MAVGEN026–029 | Dialect XML fails schema validation, uses a reserved word as a name, references an enum that doesn't exist, or has a message payload over 255 bytes. |
 | MAVGEN030–032 | The generator (or, with vectors on, the vector generator) is missing, timed out or failed. MAVGEN032 carries the generator's own error (e.g. a duplicate enum value), at the line it names. |
-| MAVGEN033 | Golden vector generation failed. |
+| MAVGEN033 | Reference vector generation failed. |
 
 ## Licensing
 
 The task assembly is MIT. The package bundles two third-party components:
-- the C# path of the pymavlink generator, plus its Python generator and vector script for golden vectors
+- the C# path of the pymavlink generator, plus its Python generator and vector script for reference vectors
   (`tools/pymavlink`), GPL-3.0-or-later
 - the upstream MAVLink XML (`message_definitions`), (L)GPL v3
 

@@ -17,7 +17,7 @@ namespace MavLink.Net.CodeGen;
 /// a Linux CI agent agree.
 /// </para>
 /// <para>
-/// Per-file XML hashes are also emitted as constants, so tests (the Phase 4 golden vectors) can check
+/// Per-file XML hashes are also emitted as constants, so tests (the reference vectors) can check
 /// that committed vectors were generated from the same XML as the committed code.
 /// </para>
 /// </remarks>

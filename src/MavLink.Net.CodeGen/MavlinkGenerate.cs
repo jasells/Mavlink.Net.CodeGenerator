@@ -71,14 +71,14 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
     public bool Force { get; set; }
 
     /// <summary>
-    /// Gets or sets whether to also generate golden test vectors (<c>&lt;dialect&gt;/&lt;dialect&gt;.v2.json</c>)
+    /// Gets or sets whether to also generate reference vectors (<c>&lt;dialect&gt;/&lt;dialect&gt;.v2.json</c>)
     /// for each generated XML file, with pymavlink's own Python implementation. A dialect's
     /// <c>GenerateVectors</c> metadata overrides this. MAVLink 2 only.
     /// </summary>
     public bool GenerateVectors { get; set; }
 
     /// <summary>
-    /// Gets or sets the folder golden vectors are written to, for dialects without <c>VectorsDir</c>
+    /// Gets or sets the folder reference vectors are written to, for dialects without <c>VectorsDir</c>
     /// metadata. Relative paths resolve against <see cref="ProjectDirectory"/>. Required (here or on the
     /// item) for any dialect with vectors on: there is no default, so they never land in the source tree
     /// by surprise.
@@ -144,7 +144,7 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
         "pymavlink/tools/mavgen.py",
     ];
 
-    // What golden-vector generation adds on top: pymavlink's Python generator (the vectors come from its
+    // What reference-vector generation adds on top: pymavlink's Python generator (the vectors come from its
     // implementation, not from the C# under test) and the vector script. Bundled with the rest, but
     // hashed only for dialects that ask for vectors, so turning the feature on in the package does not
     // change anyone else's inputs hash.
@@ -453,7 +453,7 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
     private static bool IsCode(string name) => name.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Golden vectors for the XML files this job generated, from pymavlink's Python implementation of the
+    /// Reference vectors for the XML files this job generated, from pymavlink's Python implementation of the
     /// same staged XML: <c>&lt;basename&gt;.v2.json</c> in the dialect's vectors folder. Written to staging
     /// here and published with the code; returned as (manifest name, staged file), the name relative to
     /// the generated folder (e.g. <c>../../tests/vectors/acme.v2.json</c>).
@@ -480,7 +480,7 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
         {
             string summary = Unstage(MavgenOutput.Summarize(output), stagedToOriginal);
             throw new CodeGenException("MAVGEN033",
-                $"Golden vector generation failed (exit code {code}) for {Path.GetFileName(job.Closure.Root)}: {summary} Build with -v:d for the full output.",
+                $"Reference vector generation failed (exit code {code}) for {Path.GetFileName(job.Closure.Root)}: {summary} Build with -v:d for the full output.",
                 job.Closure.Root);
         }
 
@@ -491,7 +491,7 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
             string produced = Path.Combine(vectorDir, basename + VectorSuffix);
             if (!File.Exists(produced))
             {
-                throw new CodeGenException("MAVGEN033", $"Golden vector generation wrote no {basename}{VectorSuffix}.", original);
+                throw new CodeGenException("MAVGEN033", $"Reference vector generation wrote no {basename}{VectorSuffix}.", original);
             }
 
             string json = File.ReadAllText(produced);
@@ -737,7 +737,7 @@ public sealed class MavlinkGenerate : Microsoft.Build.Utilities.Task
             if (Vectors && WireProtocol != "2.0")
             {
                 throw new CodeGenException("MAVGEN025",
-                    $"Golden vectors are MAVLink 2 only, but WireProtocol is '{WireProtocol}'. Set GenerateVectors=\"false\" on this dialect.", closure.Root);
+                    $"Reference vectors are MAVLink 2 only, but WireProtocol is '{WireProtocol}'. Set GenerateVectors=\"false\" on this dialect.", closure.Root);
             }
 
             if (!Vectors)

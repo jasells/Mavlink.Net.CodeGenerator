@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Regenerates the golden test vectors in vectors/ from the pinned pymavlink and mavlink submodules.
+    Regenerates the reference vectors in vectors/ from the pinned pymavlink and mavlink submodules.
 
 .DESCRIPTION
     Runs pymavlink's tools/mavgen_vectors.py (external/pymavlink) over the dialect XML files below,

@@ -9,7 +9,7 @@ licenses. The task runs the generator as a separate Python process; it does not 
 1. pymavlink generator (tools/pymavlink)
    Files:   pymavlink/__init__.py, pymavlink/generator/{__init__,mavgen,mavparse,mavgen_cs_split,mavcrc}.py,
             pymavlink/generator/mavschema.xsd, pymavlink/tools/{__init__,mavgen}.py,
-            and for golden test vectors: pymavlink/generator/{mavgen_python,mavtemplate}.py,
+            and for reference vectors: pymavlink/generator/{mavgen_python,mavtemplate}.py,
             pymavlink/tools/mavgen_vectors.py. pymavlink/COMMIT records the commit they come from.
    Source:  https://github.com/jasells/pymavlink (branch mavlink-net/split-layout), a fork of
             https://github.com/ArduPilot/pymavlink
@@ -24,4 +24,4 @@ licenses. The task runs the generator as a separate Python process; it does not 
 Generated code
 --------------
 Code produced by this package from MAVLink XML is generator output. Under the MAVLink license exception it
-is MIT-licensed and is not subject to the GPL. The same applies to the golden test vectors it generates.
+is MIT-licensed and is not subject to the GPL. The same applies to the reference vectors it generates.

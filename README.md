@@ -43,7 +43,7 @@ Improvements:
 * Enum fields are typed to their enum, so no casts are needed.
 * One file per message and one namespace per dialect XML file, so dialects don't collide, and the build
   warns about id collisions with other dialects (MAVGEN001/002).
-* Golden test vectors from pymavlink's independent Python implementation, generated with the code
+* Reference vectors from pymavlink's independent Python implementation, generated with the code
   (`MavlinkGenerateVectors`), to prove wire compatibility.
 * Traceability of the generated code to the original dialect XML, via computed hashes saved as part of
   the generated code (`MavlinkBuildInfo.XmlHashes`).
@@ -68,7 +68,8 @@ is also the package's README. It lists the exact upstream commits each version b
 | `tests/MavLink.Net.CodeGen.Tests` | Task tests. Cases that run the generator need Python 3 and are skipped without it. |
 | `external/mavlink` | Submodule: upstream MAVLink XML, bundled as `message_definitions/v1.0`. |
 | `external/pymavlink` | Submodule: the generator fork (`jasells/pymavlink`, branch `mavlink-net/split-layout`), bundled as `tools/pymavlink`. |
-| `tools/Generate-Vectors.ps1` | Regenerates the golden test vectors from the two submodules. |
+| `tools/Generate-Vectors.ps1` | Regenerates the reference vectors from the two submodules. |
+| `tools/Add-SubmoduleProjects.ps1` | Creates the local-only projects in the submodules that the `.slnx` loads (see [Fresh clone](#fresh-clone-submodule-projects)). |
 | `BuildInfo.txt` | Package name and release version for XDev.EasyVersion. |
 
 ## Building
